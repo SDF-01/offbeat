@@ -1,0 +1,4 @@
+- Target Windows 11 with the MSVC toolchain, and do not add a webview.
+- Keep the `song`, `game` and `store` modules free of rendering code, and unit-test them.
+- Use judgment windows of Perfect ±45 ms, Great ±90 ms and Good ±140 ms, measured in real time.
+- Assign ranks from accuracy: S at 95% or more, A at 90%, B at 80%, C at 70%, otherwise D.

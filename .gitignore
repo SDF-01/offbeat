@@ -1,0 +1,7 @@
+/target
+# The built game is published through GitHub Releases, not kept in the repository.
+/Offbeat.exe
+# Machine-specific: points at this computer's copy of the game.
+/.mcp.json
+# Working notes.
+/docs/superpowers/

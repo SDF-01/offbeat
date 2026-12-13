@@ -1,0 +1,330 @@
+//! Saved library, per-song progress and settings (JSON in the user's app data folder).
+
+use crate::song::Song;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Settings {
+    pub midi_device: Option<String>,
+    pub volume: f32,
+    /// Sound the player's own key presses through the computer.
+    pub echo: bool,
+    /// Added to key-press timing, milliseconds. Positive = judge presses as earlier.
+    pub latency_ms: f32,
+    /// Fall speed multiplier for the note highway.
+    pub note_speed: f32,
+    /// Visual effects intensity, 0..1.5.
+    pub fx: f32,
+    pub note_names: bool,
+    /// Index into `theme::THEMES`.
+    pub theme: usize,
+    pub bloom: f32,
+    pub shake: bool,
+    pub bolts: bool,
+    pub slashes: bool,
+    pub fever: bool,
+    pub kana: bool,
+    pub grid: bool,
+    pub glitch: bool,
+    /// Giant combo number behind the notes.
+    pub combo_ghost: bool,
+    /// Combo milestone banners and flashes.
+    pub combo_banners: bool,
+    /// 0 sparks and rings, 1 sparks, 2 rings, 3 minimal.
+    pub hit_style: usize,
+    /// 0 blazing solid colour, 1 ornate glass.
+    pub note_style: usize,
+    /// Show suggested finger numbers.
+    pub fingers: bool,
+    /// Notes fall straight down instead of along the angled 3D highway.
+    pub flat_highway: bool,
+    /// Piano sound: a built-in voice name, or the file name of a soundbank.
+    pub voice: String,
+    /// Room echo, 0..1.
+    pub reverb: f32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { midi_device: None, volume: 0.8, echo: true, latency_ms: 0.0, note_speed: 1.0, fx: 1.0, note_names: true, theme: 0, bloom: 1.0, shake: true, bolts: true, slashes: true, fever: true, kana: true, grid: true, glitch: true, combo_ghost: true, combo_banners: true, hit_style: 0, note_style: 0, fingers: true, flat_highway: false, voice: "Concert Grand".into(), reverb: 0.35 }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct SongEntry {
+    pub id: u64,
+    pub title: String,
+    /// File name inside the songs folder. Empty for the built-in warm-up.
+    pub file: String,
+    pub duration: f64,
+    pub note_count: usize,
+    pub best_score: u64,
+    pub best_acc: f32,
+    pub plays: u32,
+    pub bar_misses: Vec<u32>,
+    /// Id of a built-in exercise; empty for the user's own songs.
+    pub builtin: String,
+    /// Library shelf; empty means the user's own songs.
+    pub category: String,
+    pub subtitle: String,
+    /// Difficulty 1..9; 0 when unknown.
+    pub level: u8,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct Saved {
+    settings: Settings,
+    songs: Vec<SongEntry>,
+}
+
+pub struct Store {
+    dir: PathBuf,
+    pub settings: Settings,
+    pub songs: Vec<SongEntry>,
+}
+
+fn entry_for(song: &Song, id: u64, file: String) -> SongEntry {
+    SongEntry { id, title: song.title.clone(), file, duration: song.duration, note_count: song.notes.len(), ..Default::default() }
+}
+
+/// Where the library, settings and soundbanks live.
+pub fn data_dir(app_name: &str) -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join(app_name)
+}
+
+impl Store {
+    pub fn load(app_name: &str) -> Store {
+        Self::load_from(data_dir(app_name))
+    }
+
+    pub fn load_from(dir: PathBuf) -> Store {
+        let _ = std::fs::create_dir_all(dir.join("songs"));
+        let saved: Option<Saved> = std::fs::read_to_string(dir.join("state.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let fresh = saved.is_none();
+        let mut store = match saved {
+            Some(s) => Store { dir, settings: s.settings, songs: s.songs },
+            None => Store { dir, settings: Settings::default(), songs: vec![entry_for(&Song::demo(), 1, String::new())] },
+        };
+        // An older build saving this file strips what marks an exercise; drop those husks
+        // so they are added again properly rather than showing up as copies of the warm-up.
+        store.songs.retain(|e| !e.builtin.is_empty() || !e.file.is_empty() || e.id == 1);
+        if store.sync_exercises() || fresh {
+            store.save();
+        }
+        store
+    }
+
+    /// Makes sure every built-in exercise has a library entry. Returns true if any were added.
+    fn sync_exercises(&mut self) -> bool {
+        let known: std::collections::HashSet<String> = self.songs.iter().map(|e| e.builtin.clone()).collect();
+        let mut added = false;
+        for (i, ex) in crate::exercises::catalogue().into_iter().enumerate() {
+            if known.contains(&ex.id) {
+                continue;
+            }
+            let song = ex.build();
+            let mut e = entry_for(&song, 1000 + i as u64, String::new());
+            e.builtin = ex.id;
+            e.category = ex.category.to_string();
+            e.subtitle = ex.subtitle;
+            e.level = ex.level;
+            self.songs.push(e);
+            added = true;
+        }
+        added
+    }
+
+    pub fn save(&self) {
+        let saved = Saved { settings: self.settings.clone(), songs: self.songs.clone() };
+        if let Ok(json) = serde_json::to_string_pretty(&saved) {
+            let _ = std::fs::write(self.dir.join("state.json"), json);
+        }
+    }
+
+    pub fn load_song(&self, i: usize) -> Result<Song, String> {
+        let e = self.songs.get(i).ok_or("No such song")?;
+        if !e.builtin.is_empty() {
+            return crate::exercises::find(&e.builtin).map(|ex| ex.build()).ok_or_else(|| "That exercise is no longer available".to_string());
+        }
+        if e.file.is_empty() {
+            return Ok(Song::demo());
+        }
+        let bytes = std::fs::read(self.dir.join("songs").join(&e.file)).map_err(|e| format!("Could not open the song file ({e})"))?;
+        Song::from_midi_bytes(&e.title, &bytes)
+    }
+
+    /// Imports a MIDI or MusicXML file into the library and returns its index.
+    pub fn add_song(&mut self, path: &Path) -> Result<usize, String> {
+        let mut bytes = std::fs::read(path).map_err(|e| format!("Could not read that file ({e})"))?;
+        if crate::musicxml::is_score_file(path) {
+            bytes = crate::musicxml::to_midi(&[crate::musicxml::unpack(&bytes)?])?;
+        }
+        let title = path.file_stem().map(|s| s.to_string_lossy().replace('_', " ")).unwrap_or_else(|| "Untitled".into());
+        self.add_bytes(title.trim(), &bytes, false)
+    }
+
+    /// Adds a song from MIDI bytes. With `replace`, a song of the user's with the same
+    /// title is overwritten in place and its old results are cleared.
+    pub fn add_bytes(&mut self, title: &str, bytes: &[u8], replace: bool) -> Result<usize, String> {
+        let song = Song::from_midi_bytes(title, bytes)?;
+        let existing = if replace { self.songs.iter().position(|e| e.builtin.is_empty() && !e.file.is_empty() && e.title == title) } else { None };
+        if let Some(i) = existing {
+            std::fs::write(self.dir.join("songs").join(&self.songs[i].file), bytes).map_err(|e| format!("Could not save the song ({e})"))?;
+            let e = &mut self.songs[i];
+            *e = SongEntry { plays: e.plays, ..entry_for(&song, e.id, e.file.clone()) };
+            self.save();
+            return Ok(i);
+        }
+        let mut id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(2);
+        while self.songs.iter().any(|e| e.id == id) {
+            id += 1;
+        }
+        let file = format!("{id}.mid");
+        std::fs::write(self.dir.join("songs").join(&file), bytes).map_err(|e| format!("Could not save the song ({e})"))?;
+        self.songs.push(entry_for(&song, id, file));
+        self.save();
+        Ok(self.songs.len() - 1)
+    }
+
+    /// Takes in songs that another program left in the inbox folder (a `.mid` file, with an
+    /// optional `.json` beside it giving `title` and `replace`). Returns the indexes added.
+    pub fn take_inbox(&mut self) -> Vec<usize> {
+        let inbox = self.dir.join("inbox");
+        let Ok(rd) = std::fs::read_dir(&inbox) else { return Vec::new() };
+        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map_or(false, |x| x == "mid")).collect();
+        files.sort();
+        let mut added = Vec::new();
+        for mid in files {
+            let side = mid.with_extension("json");
+            let meta: serde_json::Value = std::fs::read_to_string(&side).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+            let title = meta["title"].as_str().map(str::to_string).unwrap_or_else(|| mid.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default());
+            let title: String = title.chars().filter(|c| !c.is_control()).take(120).collect();
+            let title = if title.trim().is_empty() { "Untitled" } else { title.trim() };
+            if let Ok(bytes) = std::fs::read(&mid) {
+                if let Ok(i) = self.add_bytes(title, &bytes, meta["replace"].as_bool().unwrap_or(false)) {
+                    added.push(i);
+                }
+            }
+            let _ = std::fs::remove_file(&mid);
+            let _ = std::fs::remove_file(&side);
+        }
+        added
+    }
+
+    pub fn remove_song(&mut self, i: usize) {
+        if i < self.songs.len() && self.songs[i].builtin.is_empty() {
+            let e = self.songs.remove(i);
+            if !e.file.is_empty() {
+                let _ = std::fs::remove_file(self.dir.join("songs").join(e.file));
+            }
+            self.save();
+        }
+    }
+
+    /// Adds this session's per-bar misses; with `scored`, also counts a play and keeps the best result.
+    pub fn record_result(&mut self, i: usize, scored: bool, score: u64, acc: f32, bar_misses: &[u32]) {
+        let Some(e) = self.songs.get_mut(i) else { return };
+        if e.bar_misses.len() < bar_misses.len() {
+            e.bar_misses.resize(bar_misses.len(), 0);
+        }
+        for (a, b) in e.bar_misses.iter_mut().zip(bar_misses) {
+            *a += b;
+        }
+        if scored {
+            e.plays += 1;
+            if score > e.best_score {
+                e.best_score = score;
+                e.best_acc = acc;
+            }
+        }
+        self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("offbeat-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn first_run_has_the_warm_up_and_round_trips() {
+        let d = temp("rt");
+        let mut s = Store::load_from(d.clone());
+        let built_in = crate::exercises::catalogue().len();
+        assert_eq!(s.songs.len(), 1 + built_in);
+        assert!(s.load_song(0).is_ok());
+        assert!(s.load_song(1).is_ok() && s.load_song(built_in).is_ok());
+        s.remove_song(1);
+        assert_eq!(s.songs.len(), 1 + built_in, "exercises cannot be removed");
+        s.settings.volume = 0.3;
+        s.save();
+        let s2 = Store::load_from(d.clone());
+        assert_eq!(s2.settings.volume, 0.3);
+        assert_eq!(s2.songs.len(), 1 + built_in);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn inbox_songs_are_taken_in_and_replace_by_title() {
+        use crate::arrange::{to_midi, ArrNote, Arrangement};
+        let midi = |pitches: &[u8]| to_midi(&Arrangement { bpm: 120.0, notes: pitches.iter().enumerate().map(|(i, p)| ArrNote { start: i as f64, dur: 1.0, pitch: *p, vel: 80, right: *p >= 60 }).collect(), chords: Vec::new() });
+        let d = temp("inbox");
+        let mut s = Store::load_from(d.clone());
+        let before = s.songs.len();
+        let inbox = d.join("inbox");
+        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::write(inbox.join("1.mid"), midi(&[60, 62, 48])).unwrap();
+        std::fs::write(inbox.join("1.json"), r#"{"title":"My Tune","replace":false}"#).unwrap();
+        std::fs::write(inbox.join("2.mid"), b"not midi").unwrap();
+        let added = s.take_inbox();
+        assert_eq!(added.len(), 1);
+        assert_eq!(s.songs.len(), before + 1);
+        assert_eq!((s.songs[added[0]].title.as_str(), s.songs[added[0]].note_count), ("My Tune", 3));
+        assert_eq!(std::fs::read_dir(&inbox).unwrap().count(), 0, "the inbox is emptied, bad files included");
+        // A revision with the same title overwrites instead of piling up.
+        s.record_result(added[0], true, 500, 0.9, &[1]);
+        std::fs::write(inbox.join("3.mid"), midi(&[60, 62, 64, 65, 48])).unwrap();
+        std::fs::write(inbox.join("3.json"), r#"{"title":"My Tune","replace":true}"#).unwrap();
+        let again = s.take_inbox();
+        assert_eq!(again, added);
+        assert_eq!(s.songs.len(), before + 1);
+        assert_eq!((s.songs[again[0]].note_count, s.songs[again[0]].best_score), (5, 0));
+        assert_eq!(s.load_song(again[0]).unwrap().notes.len(), 5);
+        assert!(s.take_inbox().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn results_keep_best_and_sum_bar_misses() {
+        let d = temp("res");
+        let mut s = Store::load_from(d.clone());
+        s.record_result(0, true, 5000, 0.9, &[1, 0, 2]);
+        s.record_result(0, true, 3000, 0.99, &[0, 1, 1]);
+        s.record_result(0, false, 9999, 1.0, &[1]);
+        let e = &s.songs[0];
+        assert_eq!((e.best_score, e.best_acc, e.plays), (5000, 0.9, 2));
+        assert_eq!(e.bar_misses, vec![2, 1, 3]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn bad_file_is_rejected_and_good_file_imports() {
+        let d = temp("imp");
+        let mut s = Store::load_from(d.clone());
+        let bad = d.join("bad.mid");
+        std::fs::write(&bad, b"nope").unwrap();
+        let before = s.songs.len();
+        assert!(s.add_song(&bad).is_err());
+        assert_eq!(s.songs.len(), before);
+        let _ = std::fs::remove_dir_all(d);
+    }
+}

@@ -1,0 +1,75 @@
+// Blur chain (glass backdrop and bloom) and the final composite.
+
+struct P {
+    texel: vec2<f32>, // size of one source texel
+    mode: f32,        // 0 down, 1 down + bright-pass, 2 up, 3 composite
+    k: f32,           // threshold, or bloom strength
+    a: f32,           // composite: impact (chromatic split)
+    b: f32,
+    c: f32,
+    d: f32,
+};
+
+@group(0) @binding(0) var<uniform> U: P;
+@group(0) @binding(1) var ta: texture_2d<f32>;
+@group(0) @binding(2) var tb: texture_2d<f32>;
+@group(0) @binding(3) var samp: sampler;
+
+struct VOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> VOut {
+    let x = f32(i32(vi & 1u) * 4 - 1);
+    let y = f32(i32(vi >> 1u) * 4 - 1);
+    var o: VOut;
+    o.clip = vec4<f32>(x, y, 0.0, 1.0);
+    o.uv = vec2<f32>(x * 0.5 + 0.5, 0.5 - y * 0.5);
+    return o;
+}
+
+fn s(uv: vec2<f32>) -> vec3<f32> {
+    return textureSampleLevel(ta, samp, uv, 0.0).rgb;
+}
+
+fn hash(p: vec2<f32>) -> f32 {
+    return fract(sin(dot(p, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+}
+
+@fragment
+fn fs(v: VOut) -> @location(0) vec4<f32> {
+    let uv = v.uv;
+    let tx = U.texel;
+    let mode = u32(U.mode + 0.5);
+    if (mode <= 1u) {
+        var c = s(uv) * 4.0;
+        c = c + s(uv + tx) + s(uv - tx) + s(uv + vec2<f32>(tx.x, -tx.y)) + s(uv + vec2<f32>(-tx.x, tx.y));
+        c = c / 8.0;
+        if (mode == 1u) {
+            let br = max(c.r, max(c.g, c.b));
+            c = c * max(br - U.k, 0.0) / max(br, 0.0001);
+        }
+        return vec4<f32>(c, 1.0);
+    }
+    if (mode == 2u) {
+        var c = s(uv + vec2<f32>(2.0 * tx.x, 0.0)) + s(uv - vec2<f32>(2.0 * tx.x, 0.0))
+              + s(uv + vec2<f32>(0.0, 2.0 * tx.y)) + s(uv - vec2<f32>(0.0, 2.0 * tx.y));
+        c = c + 2.0 * (s(uv + tx) + s(uv - tx) + s(uv + vec2<f32>(tx.x, -tx.y)) + s(uv + vec2<f32>(-tx.x, tx.y)));
+        return vec4<f32>(c / 12.0, 1.0);
+    }
+    // Composite.
+    let dir = uv - vec2<f32>(0.5);
+    let split = dir * U.a * 0.012;
+    var scene = vec3<f32>(s(uv + split).r, s(uv).g, s(uv - split).b);
+    let bloom = textureSampleLevel(tb, samp, uv, 0.0).rgb;
+    var col = scene + bloom * U.k;
+    // Gentle shoulder so highlights roll off instead of clipping.
+    let shoulder = vec3<f32>(1.0) - exp(-col * 1.15);
+    col = mix(col, shoulder, smoothstep(vec3<f32>(0.55), vec3<f32>(1.6), col));
+    let vig = 1.0 - dot(dir, dir) * 0.55;
+    col = col * vig;
+    col = col + (hash(v.clip.xy) - 0.5) / 255.0;
+    return vec4<f32>(col, 1.0);
+}
