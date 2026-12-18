@@ -34,7 +34,12 @@ impl Home {
         match self.target {
             0 => Nav::Library,
             1 => {
-                let picked = rfd::FileDialog::new().set_title("Add MIDI songs").add_filter("MIDI files", &["mid", "midi"]).pick_files();
+                let picked = rfd::FileDialog::new()
+                    .set_title("Add songs")
+                    .add_filter("Songs", &["ob", "mid", "midi", "musicxml", "mxl", "xml"])
+                    .add_filter("Offbeat song packages", &["ob"])
+                    .add_filter("MIDI and MusicXML", &["mid", "midi", "musicxml", "mxl", "xml"])
+                    .pick_files();
                 let mut any = false;
                 for path in picked.unwrap_or_default() {
                     match ctx.store.add_song(&path) {

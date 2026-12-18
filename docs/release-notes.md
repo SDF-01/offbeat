@@ -6,6 +6,10 @@
 
 Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**.
 
+## New in 0.2.1
+
+- **Add songs** on the home screen now accepts `.ob` song packages (and MusicXML), not only MIDI.
+
 ## New in 0.2.0
 
 - **Backing tracks:** a song can carry the other instruments. Switch them on or off in the pause menu, with their own volume. They keep time with you: slower tempo without changing key, stop when you pause or when Practice waits, follow skips and loops.
