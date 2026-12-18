@@ -441,6 +441,21 @@ impl Library {
             } else if ctx.ui.button(&mut ctx.cv, &ctx.inp, "rm", Rect::new(84.0, ry, 110.0, 32.0), "Remove", Style::Glass) {
                 self.confirm_remove = true;
             }
+            // A recording of the other instruments to play along with.
+            let has = !e.backing.is_empty();
+            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "bk", Rect::new(w - 84.0 - 180.0, ry, 180.0, 32.0), if has { "Backing track  ✓" } else { "+  Backing track" }, if has { Style::On } else { Style::Glass }) {
+                let picked = rfd::FileDialog::new().set_title("Pick a recording of the other instruments").add_filter("Audio", &crate::backing::EXTENSIONS).pick_file();
+                if let Some(path) = picked {
+                    match ctx.store.set_backing(song, Some(&path), 0.0) {
+                        Ok(()) => ctx.toast("Backing track added. Switch it on or off in the pause menu".to_string()),
+                        Err(err) => ctx.toast(err),
+                    }
+                }
+            }
+            if has && ctx.ui.button(&mut ctx.cv, &ctx.inp, "bkx", Rect::new(w - 84.0 - 180.0 - 98.0, ry, 90.0, 32.0), "No backing", Style::Glass) {
+                let _ = ctx.store.set_backing(song, None, 0.0);
+                ctx.toast("Backing track removed".to_string());
+            }
         }
 
         // ---- Launch bar ----

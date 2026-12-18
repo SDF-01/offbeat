@@ -32,6 +32,11 @@ pub struct Play {
     unsaved: bool,
     /// Fresh hits: centre x, key width, age in seconds, colour, and whether it was a Perfect.
     shocks: Vec<(f32, f32, f32, C, bool)>,
+    /// Where song time zero falls in this song's backing track, when it has one.
+    backing: Option<f64>,
+    /// Set by the loader once the backing track has decoded or failed.
+    backing_ready: Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+    backing_loaded: bool,
 }
 
 /// Left edge, width and colour class of a key, for a keyboard `w` wide.
@@ -91,7 +96,33 @@ impl Play {
         fx.opts = crate::fx::FxOpts::from_settings(&ctx.store.settings);
         let stored_misses = ctx.store.songs.get(opts.song).map(|e| e.bar_misses.clone()).unwrap_or_default();
         ctx.audio.send(Cmd::AllOff);
-        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new() }
+        let backing_ready: Arc<std::sync::Mutex<Option<Result<(), String>>>> = Default::default();
+        let backing = ctx.store.backing(opts.song).map(|(path, offset)| {
+            ctx.audio.send(Cmd::BackingVolume(ctx.store.settings.backing_volume));
+            ctx.audio.load_backing(path, backing_ready.clone());
+            offset
+        });
+        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false }
+    }
+
+    /// Keeps the backing track where the song is: same place, same tempo, stopped while the
+    /// song is paused, waiting for the player, or over.
+    fn sync_backing(&mut self, ctx: &mut Ctx) {
+        let Some(offset) = self.backing else { return };
+        if !self.backing_loaded {
+            match self.backing_ready.lock().unwrap().take() {
+                Some(Ok(())) => self.backing_loaded = true,
+                Some(Err(e)) => {
+                    self.backing = None;
+                    ctx.toast(e);
+                    return;
+                }
+                None => return,
+            }
+        }
+        let s = &self.session;
+        let running = ctx.store.settings.backing && !s.paused && !s.waiting && !s.finished && self.results_age.is_none();
+        ctx.audio.send(Cmd::BackingAt(offset + s.time, s.speed, running));
     }
 
     fn silence(&self, ctx: &Ctx) {
@@ -229,6 +260,7 @@ impl Play {
         // ---- Simulation ----
         let evs = self.session.update(dt as f64);
         self.handle(ctx, evs, hit_y);
+        self.sync_backing(ctx);
         // Chords arc lightning between their keys.
         self.frame_hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         for pair in self.frame_hits.clone().windows(2) {
@@ -874,7 +906,8 @@ impl Play {
         // ---- The menu: one place for everything, with buttons big enough to hit ----
         if menu_open {
             ctx.cv.rect(Rect::new(0.0, HUD_H, w, h - HUD_H), 0.0, [0.0, 0.0, 0.05, 0.55]);
-            let card = Rect::new(w * 0.5 - 320.0, ((h - 560.0) * 0.5 + 20.0).max(HUD_H + 6.0), 640.0, 560.0);
+            let card_h = if self.backing.is_some() { 608.0 } else { 560.0 };
+            let card = Rect::new(w * 0.5 - 320.0, ((h - card_h) * 0.5 + 20.0).max(HUD_H + 6.0), 640.0, card_h);
             ctx.ui.panel(&mut ctx.cv, card, 28.0);
             ctx.cv.text("PAUSED", card.cx(), card.y + 44.0, ui::display(34.0, WHITE, crate::theme::a()).center());
             let sub = crate::fit(&mut ctx.cv, &format!("{}   ·   bar {} of {}", song.title, (bar_now + 1).min(song.bars.len()), song.bars.len()), 12.5, Font::Regular, card.w - 80.0);
@@ -975,6 +1008,23 @@ impl Play {
                 ctx.store.settings.volume = (vol * 100.0).round() / 100.0;
                 ctx.audio.send(Cmd::Volume(ctx.store.settings.volume));
                 self.unsaved = true;
+            }
+            if self.backing.is_some() {
+                let hint = if self.backing_loaded { "The other instruments" } else { "Loading…" };
+                let r = line(ctx, &mut y, "Backing track", hint);
+                let tw = 96.0;
+                let mut on = ctx.store.settings.backing;
+                if ctx.ui.toggle(&mut ctx.cv, &ctx.inp, "backing", Rect::new(r.x, r.y, tw, r.h), if on { "On" } else { "Off" }, &mut on) {
+                    ctx.store.settings.backing = on;
+                    ctx.store.save();
+                }
+                ctx.cv.text(&format!("{:.0}%", ctx.store.settings.backing_volume * 100.0), r.x + r.w, r.cy(), TextStyle::new(14.0, Font::Bold, TEXT).right());
+                let mut bv = ctx.store.settings.backing_volume;
+                if ctx.ui.slider(&mut ctx.cv, &ctx.inp, "bvol", Rect::new(r.x + tw + 16.0, r.y + 7.0, r.w - tw - 16.0 - 64.0, 20.0), &mut bv, 0.0, 1.0) {
+                    ctx.store.settings.backing_volume = (bv * 100.0).round() / 100.0;
+                    ctx.audio.send(Cmd::BackingVolume(ctx.store.settings.backing_volume));
+                    self.unsaved = true;
+                }
             }
             ctx.cv.text("Esc or Space  resume      R  restart      Backspace  song select", card.cx(), card.y + card.h - 22.0, ui::label(11.5).center());
         }

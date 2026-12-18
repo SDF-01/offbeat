@@ -2,6 +2,7 @@
 
 mod arrange;
 mod audio;
+mod backing;
 mod exercises;
 mod fingering;
 mod fx;
@@ -288,6 +289,9 @@ impl Running {
         ctx.inp.end_frame();
         ctx.events.clear();
 
+        if !matches!(nav, Nav::None | Nav::Quit) {
+            self.ctx.audio.send(Cmd::Backing(None));
+        }
         if !matches!(nav, Nav::None | Nav::Start(_) | Nav::Quit) {
             self.ctx.audio.send(Cmd::AllOff);
             self.fade = 1.0;
