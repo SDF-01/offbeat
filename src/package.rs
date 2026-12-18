@@ -5,7 +5,8 @@
 //!   "backing": "backing.mp3", "backing_offset": 0.77}`. `backing` and `backing_offset` are
 //!   optional; the offset is where song time zero falls in the recording, in seconds.
 //! - the piano part as a MIDI file (`piano.mid`): the notes the game shows and plays,
-//! - optionally the backing track (the other instruments) as MP3, WAV or M4A.
+//! - optionally the backing track (the other instruments) as MP3, WAV or M4A,
+//! - optionally cover art (`"cover": "cover.png"`) as PNG or JPEG, shown before the song starts.
 
 use std::io::{Read, Write};
 
@@ -21,7 +22,12 @@ pub struct Package {
     /// File extension (lower case, e.g. "mp3") and bytes of the backing track.
     pub backing: Option<(String, Vec<u8>)>,
     pub backing_offset: f64,
+    /// File extension ("png" or "jpg") and bytes of the cover art.
+    pub cover: Option<(String, Vec<u8>)>,
 }
+
+/// Picture formats cover art may use.
+pub const COVER_EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
 
 pub fn is_package(path: &std::path::Path) -> bool {
     path.extension().and_then(|e| e.to_str()).map_or(false, |e| e.eq_ignore_ascii_case(EXTENSION))
@@ -67,8 +73,19 @@ impl Package {
             }
             None => None,
         };
+        let cover = match manifest["cover"].as_str() {
+            Some(name) => {
+                let name = plain(name).ok_or("This song package names a bad cover picture")?;
+                let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+                if !COVER_EXTENSIONS.contains(&ext.as_str()) {
+                    return Err("This song package's cover is not PNG or JPEG".into());
+                }
+                Some((ext, member(&mut zip, name)?))
+            }
+            None => None,
+        };
         let backing_offset = manifest["backing_offset"].as_f64().filter(|o| o.is_finite()).unwrap_or(0.0);
-        Ok(Package { title, midi, backing, backing_offset })
+        Ok(Package { title, midi, backing, backing_offset, cover })
     }
 
     pub fn write(&self) -> Result<Vec<u8>, String> {
@@ -83,6 +100,9 @@ impl Package {
             manifest["backing"] = format!("backing.{ext}").into();
             manifest["backing_offset"] = self.backing_offset.into();
         }
+        if let Some((ext, _)) = &self.cover {
+            manifest["cover"] = format!("cover.{ext}").into();
+        }
         zip.start_file("song.json", deflate).map_err(err)?;
         zip.write_all(serde_json::to_string_pretty(&manifest).unwrap_or_default().as_bytes()).map_err(ioerr)?;
         zip.start_file("piano.mid", deflate).map_err(err)?;
@@ -90,6 +110,10 @@ impl Package {
         if let Some((ext, bytes)) = &self.backing {
             // Compressed audio gains nothing from deflate; WAV does.
             zip.start_file(format!("backing.{ext}"), if ext == "wav" { deflate } else { stored }).map_err(err)?;
+            zip.write_all(bytes).map_err(ioerr)?;
+        }
+        if let Some((ext, bytes)) = &self.cover {
+            zip.start_file(format!("cover.{ext}"), stored).map_err(err)?;
             zip.write_all(bytes).map_err(ioerr)?;
         }
         Ok(zip.finish().map_err(err)?.into_inner())
@@ -102,12 +126,14 @@ mod tests {
 
     #[test]
     fn round_trips_with_and_without_backing() {
-        let p = Package { title: "Danza".into(), midi: vec![1, 2, 3], backing: Some(("mp3".into(), vec![9; 1000])), backing_offset: 0.77 };
+        let p = Package { title: "Danza".into(), midi: vec![1, 2, 3], backing: Some(("mp3".into(), vec![9; 1000])), backing_offset: 0.77, cover: Some(("png".into(), vec![7; 50])) };
         let q = Package::read(&p.write().unwrap()).unwrap();
+        assert_eq!(q.cover.as_ref().unwrap(), &("png".to_string(), vec![7; 50]));
         assert_eq!((q.title.as_str(), q.midi.as_slice(), q.backing_offset), ("Danza", &[1u8, 2, 3][..], 0.77));
         assert_eq!(q.backing.unwrap(), ("mp3".to_string(), vec![9; 1000]));
-        let p = Package { title: "Solo".into(), midi: vec![4], backing: None, backing_offset: 0.0 };
-        assert!(Package::read(&p.write().unwrap()).unwrap().backing.is_none());
+        let p = Package { title: "Solo".into(), midi: vec![4], backing: None, backing_offset: 0.0, cover: None };
+        let q = Package::read(&p.write().unwrap()).unwrap();
+        assert!(q.backing.is_none() && q.cover.is_none());
     }
 
     #[test]

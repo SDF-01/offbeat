@@ -15,6 +15,7 @@ struct Globals {
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var glass_tex: texture_2d<f32>;
 @group(0) @binding(3) var samp: sampler;
+@group(0) @binding(4) var art: texture_2d<f32>;
 
 struct Inst {
     @location(0) pos: vec2<f32>,
@@ -163,6 +164,12 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         let x = max(1.0 - abs(v.local.x) / max(v.half.x, 0.001), 0.0);
         a = pow(x, 1.5) * pow(t, 2.2);
         col = v.color;
+    } else if (kind == 7u) {
+        // Picture (cover art), stretched over the rectangle and tinted.
+        let uv = clamp(v.local / max(v.half, vec2<f32>(0.001)) * 0.5 + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+        let px = textureSampleLevel(art, samp, uv, 0.0);
+        a = clamp(0.5 - d, 0.0, 1.0);
+        col = vec4<f32>(px.rgb * v.color.rgb, v.color.a);
     } else if (kind == 6u) {
         // Holographic panel: scanlines, a travelling sweep, grid ticks and a lit edge.
         let inside = clamp(0.5 - d, 0.0, 1.0);

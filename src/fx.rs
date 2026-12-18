@@ -92,6 +92,11 @@ pub struct Fx {
     judge: Option<(Judgment, f32)>,
     combo_pop: f32,
     banner: Option<(String, f32)>,
+    /// Beat effects, 0..1, decaying: zoom punch, strobe flicker, torn picture.
+    pub zoom: f32,
+    pub flicker: f32,
+    pub tear: f32,
+    last_flicker: f32,
     /// 0..1.5 from settings.
     pub intensity: f32,
     seed: u32,
@@ -124,6 +129,10 @@ impl Fx {
             judge: None,
             combo_pop: 0.0,
             banner: None,
+            zoom: 0.0,
+            flicker: 0.0,
+            tear: 0.0,
+            last_flicker: -1.0,
             intensity: 1.0,
             seed: 0x9e3779b9,
             time: 0.0,
@@ -289,6 +298,9 @@ impl Fx {
         self.slashes.iter_mut().for_each(|b| b.age += dt);
         self.slashes.retain(|b| b.age < b.life);
         self.glitch *= (-dt * 8.0).exp();
+        self.zoom *= (-dt * 9.0).exp();
+        self.flicker *= (-dt * 16.0).exp();
+        self.tear *= (-dt * 7.0).exp();
         self.shake *= (-dt * 14.0).exp();
         self.pulse *= (-dt * 3.2).exp();
         self.flash *= (-dt * 6.0).exp();
@@ -304,6 +316,45 @@ impl Fx {
             if *age > 1.5 {
                 self.banner = None;
             }
+        }
+    }
+
+    /// The kick drum: the highway jolts and punches in.
+    pub fn kick(&mut self, strength: f32) {
+        let k = strength.clamp(0.0, 1.0) * self.intensity.min(1.2);
+        self.shake = self.shake.max(3.0 + 8.0 * k);
+        self.zoom = self.zoom.max(0.35 + 0.65 * k);
+        self.pulse = (self.pulse + 0.3 * k).min(1.0);
+    }
+
+    /// A snare, clap or stab: the picture flickers.
+    /// Flickers are kept to about three a second, and only the clearer hits get one.
+    pub fn snap(&mut self, strength: f32) {
+        if strength < 0.4 || self.time - self.last_flicker < 0.33 {
+            return;
+        }
+        self.last_flicker = self.time;
+        let k = strength.clamp(0.0, 1.0) * self.intensity.min(1.2);
+        self.flicker = self.flicker.max(0.25 + 0.6 * k);
+        if k > 0.75 {
+            self.tear = self.tear.max(0.35 * k);
+        }
+    }
+
+    /// The music drops: a quake across the whole screen.
+    pub fn quake(&mut self, x: f32, y: f32, w: f32, color: C) {
+        let k = self.intensity.min(1.2);
+        self.shake = 22.0 * k;
+        self.zoom = 1.0;
+        self.flicker = 1.0;
+        self.tear = 1.0 * k;
+        self.pulse = 1.0;
+        self.flash = 0.7;
+        self.flash_color = color;
+        for i in 0..5 {
+            let px = x + (i as f32 - 2.0) * w * 0.2;
+            self.rings.push(Ring { x: px, y, age: 0.0, life: 0.7 + 0.1 * i as f32, reach: 220.0 + 40.0 * i as f32, color });
+            self.burst(px, y, color, 14, 1.4);
         }
     }
 

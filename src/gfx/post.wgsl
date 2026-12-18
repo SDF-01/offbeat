@@ -60,14 +60,27 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         return vec4<f32>(c / 12.0, 1.0);
     }
     // Composite.
-    let dir = uv - vec2<f32>(0.5);
-    let split = dir * U.a * 0.012;
-    var scene = vec3<f32>(s(uv + split).r, s(uv).g, s(uv - split).b);
-    let bloom = textureSampleLevel(tb, samp, uv, 0.0).rgb;
+    // Beat effects: zoom punch toward the centre and torn rows on big hits.
+    var suv = vec2<f32>(0.5) + (uv - vec2<f32>(0.5)) * (1.0 - U.c * 0.035);
+    if (U.d > 0.01) {
+        let row = floor(uv.y * 48.0);
+        let seed = floor(U.d * 23.0);
+        let on = step(0.72, hash(vec2<f32>(row, seed)));
+        suv.x = suv.x + (hash(vec2<f32>(row * 1.7, seed + 3.0)) - 0.5) * 0.05 * U.d * on;
+    }
+    let dir = suv - vec2<f32>(0.5);
+    let split = dir * (U.a + U.d * 1.5) * 0.012;
+    var scene = vec3<f32>(s(suv + split).r, s(suv).g, s(suv - split).b);
+    let bloom = textureSampleLevel(tb, samp, suv, 0.0).rgb;
     var col = scene + bloom * U.k;
     // Gentle shoulder so highlights roll off instead of clipping.
     let shoulder = vec3<f32>(1.0) - exp(-col * 1.15);
     col = mix(col, shoulder, smoothstep(vec3<f32>(0.55), vec3<f32>(1.6), col));
+    // Flicker: a bright, saturated strobe.
+    if (U.b > 0.001) {
+        let lum = dot(col, vec3<f32>(0.299, 0.587, 0.114));
+        col = mix(vec3<f32>(lum), col, 1.0 + U.b * 0.5) * (1.0 + U.b * 0.55);
+    }
     let vig = 1.0 - dot(dir, dir) * 0.55;
     col = col * vig;
     col = col + (hash(v.clip.xy) - 0.5) / 255.0;

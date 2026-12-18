@@ -6,6 +6,14 @@
 
 Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**.
 
+## New in 0.3.0
+
+- **Beat effects:** with a backing track playing, the highway jolts and punches in on kicks, the picture flickers on snares and claps (never more than about three times a second), and big drops set off a quake. Switch them off under Options, Beat effects.
+- **Cover intro and count-in:** a song opens on its cover art (from its `.ob` package), then counts you in 3, 2, 1. Press Enter to skip the cover.
+- **Mode buttons on screen:** Watch, Practice and Play sit under the song title; songs start in Watch.
+- **Quieter pause menu:** a slim panel at the side with no dimming, and Tab hides it so you can read the paused notes.
+- `.ob` packages can carry cover art.
+
 ## New in 0.2.1
 
 - **Add songs** on the home screen now accepts `.ob` song packages (and MusicXML), not only MIDI.
