@@ -15,6 +15,11 @@ pub enum Cmd {
     Voice(usize),
     /// Switch to a sampled soundbank that has been loaded off the audio thread.
     Bank(Box<rustysynth::Synthesizer>),
+    /// A recording of the other instruments to play along, or none.
+    Backing(Option<std::sync::Arc<crate::backing::Track>>),
+    /// Where the song is in the backing track (seconds), its tempo, and whether it runs.
+    BackingAt(f64, f32, bool),
+    BackingVolume(f32),
 }
 
 /// The built-in piano voices, in the order `Cmd::Voice` counts them.
@@ -224,11 +229,12 @@ pub struct Synth {
     bank: Option<Box<rustysynth::Synthesizer>>,
     bank_l: Vec<f32>,
     bank_r: Vec<f32>,
+    backing: crate::backing::Player,
 }
 
 impl Synth {
     pub fn new(sr: f32) -> Self {
-        Self { sr, voices: Vec::with_capacity(MAX_VOICES), pedal: false, volume: 0.8, wet: 0.35, timbre: 0, reverb: Reverb::new(sr), bank: None, bank_l: Vec::new(), bank_r: Vec::new() }
+        Self { sr, voices: Vec::with_capacity(MAX_VOICES), pedal: false, volume: 0.8, wet: 0.35, timbre: 0, reverb: Reverb::new(sr), bank: None, bank_l: Vec::new(), bank_r: Vec::new(), backing: crate::backing::Player::new(sr) }
     }
 
     fn bank_reverb(&mut self) {
@@ -239,6 +245,12 @@ impl Synth {
     }
 
     pub fn handle(&mut self, cmd: Cmd) {
+        let cmd = match cmd {
+            Cmd::Backing(t) => return self.backing.set_track(t),
+            Cmd::BackingAt(at, rate, run) => return self.backing.sync(at, rate, run),
+            Cmd::BackingVolume(v) => return self.backing.gain = v.clamp(0.0, 1.5),
+            c => c,
+        };
         if let Some(bank) = self.bank.as_mut() {
             match cmd {
                 Cmd::On(pitch, vel) => return bank.note_on(0, pitch as i32, vel.max(1) as i32),
@@ -303,11 +315,22 @@ impl Synth {
                 self.bank = Some(b);
                 self.bank_reverb();
             }
+            Cmd::Backing(_) | Cmd::BackingAt(..) | Cmd::BackingVolume(_) => {}
         }
     }
 
-    /// Fills an interleaved stereo buffer.
+    /// Fills an interleaved stereo buffer: the piano, then the backing track under it.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_piano(out);
+        if self.backing.track.is_some() {
+            self.backing.mix(out);
+            for x in out.iter_mut() {
+                *x = x.clamp(-1.0, 1.0);
+            }
+        }
+    }
+
+    fn render_piano(&mut self, out: &mut [f32]) {
         if let Some(bank) = self.bank.as_mut() {
             let frames = out.len() / 2;
             self.bank_l.resize(frames, 0.0);
@@ -456,6 +479,18 @@ impl Audio {
                 }
             }
             loading.store(false, Ordering::Relaxed);
+        });
+    }
+
+    /// Decodes a backing track on its own thread and hands it to the player when ready.
+    /// `done` is set once it has loaded or failed.
+    pub fn load_backing(&self, path: std::path::PathBuf, done: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>) {
+        let (tx, sr) = (self.tx.clone(), self.sample_rate);
+        std::thread::spawn(move || {
+            let r = crate::backing::decode(&path, sr).map(|t| {
+                let _ = tx.send(Cmd::Backing(Some(std::sync::Arc::new(t))));
+            });
+            *done.lock().unwrap() = Some(r);
         });
     }
 

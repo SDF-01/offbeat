@@ -6,6 +6,12 @@
 
 Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**.
 
+## New in 0.2.0
+
+- **Backing tracks:** a song can carry the other instruments. Switch them on or off in the pause menu, with their own volume. They keep time with you: slower tempo without changing key, stop when you pause or when Practice waits, follow skips and loops.
+- **`.ob` song packages:** one file with a song's piano part and its backing track. Double-click one, drop it on the window or use **+ Add file** to install it; **Save as .ob** shares one of your songs.
+- **+ Backing track** in the song list adds a recording to your own song.
+
 ## In this version
 
 - 3D note highway with a lit deck that moves with the beat, bar gates, chord ties and timing brackets

@@ -80,11 +80,18 @@ Each one is graded by level, so there is always a next step.
 
 | You have | Offbeat does |
 |---|---|
+| **An Offbeat song** (`.ob`) | Installs the piano part together with its backing track. Drop it on the window or double-click it. |
 | **A MIDI file** | Plays it as written. Drop it on the window. |
 | **MusicXML** (`.musicxml`, `.mxl`) | Reads both staves into left and right hands. |
 | **A PDF or photo of sheet music** | Reads the page into a playable song. Clean printed scores work best. |
 | **An audio file** | Listens to it and writes the notes out. |
 | **A YouTube link** | Turns a piano video into a piece you can learn. |
+
+### Backing tracks
+
+A song can carry a recording of the other instruments. Press **Esc** while playing and switch **Backing track** on or off, with its own volume. It keeps time with you: slow the tempo and the band slows down without changing key, pause and it stops, skip or loop and it follows. Add one to your own song with **+ Backing track** in the song list, and share the pair as one file with **Save as .ob**.
+
+An `.ob` file is a zip holding `song.json` (`format: "offbeat-song"`, `version`, `title`, `midi`, `backing`, `backing_offset` in seconds), the piano part as `piano.mid`, and the backing track as MP3, WAV or M4A.
 
 Imported audio can become a **piano arrangement** (melody over a flowing left hand) or the **exact notes** it heard.
 
