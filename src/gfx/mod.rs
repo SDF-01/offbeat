@@ -173,6 +173,19 @@ impl Canvas {
         self.push(q);
     }
 
+    /// One frame of decoration art centred at (x, y), `size` across, turned by `rot`,
+    /// multiplied by `tint`; `additive` makes it add light instead of covering.
+    pub fn sprite(&mut self, art: crate::decor::Art, frame: usize, x: f32, y: f32, size: f32, rot: f32, tint: C, additive: bool) {
+        let Some(uv) = crate::decor::uv(art, frame) else { return };
+        let mut q = Self::base(Rect::new(x - size * 0.5, y - size * 0.5, size, size), 0.0, 8.0);
+        q.color = tint;
+        q.color2 = tint;
+        q.uv = uv;
+        q.q[0] = if additive { 1.0 } else { 0.0 };
+        q.q[2] = rot;
+        self.push(q);
+    }
+
     pub fn rect(&mut self, r: Rect, radius: f32, color: C) {
         self.grad(r, radius, color, color);
     }
@@ -491,6 +504,8 @@ pub struct Gfx {
     atlas_view: wgpu::TextureView,
     art_tex: wgpu::Texture,
     art_view: wgpu::TextureView,
+    /// Decoration art (see `crate::decor`), uploaded once.
+    decor_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     inst: [wgpu::Buffer; 2],
     inst_cap: [usize; 2],
@@ -564,6 +579,7 @@ fn layout_quad(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             tex(2),
             wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             tex(4),
+            tex(5),
         ],
     })
 }
@@ -682,6 +698,29 @@ impl Gfx {
             texture_binding_view_dimension: None,
         });
         let art_view = art_tex.create_view(&Default::default());
+        let decor_size = wgpu::Extent3d { width: crate::decor::W as u32, height: crate::decor::H as u32, depth_or_array_layers: 1 };
+        let decor_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("decor"),
+            size: decor_size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let decor_px = crate::decor::take_pixels();
+        if decor_px.len() == crate::decor::W * crate::decor::H * 4 {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &decor_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &decor_px,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(crate::decor::W as u32 * 4), rows_per_image: Some(crate::decor::H as u32) },
+                decor_size,
+            );
+        }
+        drop(decor_px);
+        let decor_view = decor_tex.create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -716,6 +755,7 @@ impl Gfx {
             atlas_view,
             art_tex,
             art_view,
+            decor_view,
             sampler,
             targets: None,
         };
@@ -788,6 +828,7 @@ impl Gfx {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&glass) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.art_view) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.decor_view) },
             ],
         });
         let composite_bind = bind_4(&self.device, &self.post_layout, &self.composite_buf, &scene, &bloom, &self.sampler);
