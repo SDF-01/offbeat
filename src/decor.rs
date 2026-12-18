@@ -103,6 +103,7 @@ impl Atlas {
         Atlas { pixels, first }
     }
 
+    #[allow(dead_code)]
     pub fn has(&self, art: Art) -> bool {
         self.first[Art::ALL.iter().position(|a| *a == art).unwrap()].is_some()
     }
@@ -134,10 +135,6 @@ pub fn uv(art: Art, frame: usize) -> Option<[f32; 4]> {
     atlas().lock().unwrap().uv(art, frame)
 }
 
-pub fn has(art: Art) -> bool {
-    atlas().lock().unwrap().has(art)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +164,17 @@ mod tests {
         assert_eq!(uv0, uv16);
         assert!((uv0[0] - (CELL as f32 + 0.5) / W as f32).abs() < 1e-6);
         assert!(a.uv(Art::Shock, 0).is_none());
+    }
+
+    #[test]
+    fn built_in_art_is_complete() {
+        if FILES.is_empty() {
+            return;
+        }
+        let a = Atlas::pack(|name| FILES.iter().find(|f| f.0 == name).map(|f| f.1.to_vec()));
+        for art in Art::ALL {
+            assert!(a.has(art), "{} is missing or broken", art.name());
+        }
     }
 
     #[test]
