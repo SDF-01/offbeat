@@ -132,6 +132,7 @@ impl Options {
                 }
                 self.switch(ctx, &mut rows, "oshake", "Screen shake", "The highway kicks on chords and misses", &mut s.shake);
                 self.switch(ctx, &mut rows, "obeatfx", "Beat effects", "Flicker, shake and quakes in time with the backing track", &mut s.beat_fx);
+                self.switch(ctx, &mut rows, "oworlds", "Song worlds", "A new backdrop, colours and camera move for each part of a song", &mut s.worlds);
                 self.switch(ctx, &mut rows, "obolts", "Chord lightning", "Bolts jump between the notes of a chord", &mut s.bolts);
                 self.switch(ctx, &mut rows, "oslash", "Slashes", "A blade of light crosses on every Perfect", &mut s.slashes);
                 self.switch(ctx, &mut rows, "oglitch", "Miss glitch", "The picture tears for a moment when you miss", &mut s.glitch);

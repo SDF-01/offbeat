@@ -9,6 +9,8 @@ struct Globals {
     scale: f32,
     pad: f32,
     pal: array<vec4<f32>, 4>,
+    prev: array<vec4<f32>, 4>,
+    world: vec4<f32>, // wipe, kick, camera turn, camera zoom
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -261,34 +263,132 @@ fn motes(q: vec2<f32>, t: f32, dir: f32) -> f32 {
     return s;
 }
 
-@fragment
-fn fs_bg(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
-    let uv = p.xy / G.screen;
-    let aspect = G.screen.x / G.screen.y;
-    let q = vec2<f32>(uv.x * aspect, uv.y);
-    let t = G.time;
-    let scene = u32(G.pal[0].a + 0.5);
-    let prog = clamp(G.pad, 0.0, 1.0);
-    var col = vec3<f32>(0.0);
+// Lights of the world being drawn (the current one, or the one being wiped away).
+var<private> P: array<vec4<f32>, 4>;
 
+fn rot(v: vec2<f32>, a: f32) -> vec2<f32> {
+    return vec2<f32>(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a));
+}
+
+// One backdrop. `q` is aspect-corrected (x 0..aspect, y 0..1), `uv` the same in 0..1.
+fn scene_col(scene: u32, uv_in: vec2<f32>, q: vec2<f32>, aspect: f32, t: f32, prog: f32) -> vec3<f32> {
+    // The camera can turn past the screen's edges; keep gradients defined there.
+    let uv = clamp(uv_in, vec2<f32>(0.0), vec2<f32>(1.0));
+    var col = vec3<f32>(0.0);
+    let K = G.world.y;
+    let c = q - vec2<f32>(aspect * 0.5, 0.5);
+    let r = length(c);
+    let a = atan2(c.y, c.x);
+    if (scene == 5u) {
+        // Tunnel: hexagon rings rushing toward the camera; kicks shove them forward.
+        let seg = 1.0471976;
+        let aa = abs(fract(a / seg + 0.5) - 0.5) * seg;
+        let rh = max(r * cos(aa), 0.002);
+        let z = 0.75 / rh + t * (1.6 + 2.6 * G.energy) + K * 0.6;
+        let band = pow(1.0 - abs(fract(z) * 2.0 - 1.0), 14.0);
+        let checker = step(0.5, fract(floor(z) * 0.5 + floor((a + 3.14159) / seg) * 0.5));
+        let ring_col = mix(P[0].rgb, P[1].rgb, step(0.5, fract(floor(z) * 0.5)));
+        let fade = smoothstep(0.015, 0.22, rh);
+        col = P[2].rgb * (0.10 + 0.25 * checker * fade) * (1.0 + r) + ring_col * band * fade * (0.7 + 0.9 * K);
+        let spokes = pow(abs(cos(a * 3.0 + t * 0.25)), 80.0) * smoothstep(0.05, 0.6, r);
+        col = col + P[1].rgb * spokes * 0.22;
+        col = col + P[3].rgb * exp(-r * 9.0) * (0.35 + 0.6 * K);
+        return col;
+    }
+    if (scene == 6u) {
+        // Kaleidoscope: mirrored ink that turns with the music.
+        let n = 0.7853982;
+        let am = abs(fract((a + t * 0.05) / n) - 0.5) * n;
+        let pp = vec2<f32>(cos(am), sin(am)) * r;
+        let f = fbm(pp * 3.2 + vec2<f32>(t * 0.09, -t * 0.06));
+        let petal = smoothstep(0.5, 0.78, f);
+        col = mix(P[2].rgb * 0.12, P[0].rgb * 0.8, petal * 0.7);
+        col = col + P[1].rgb * pow(0.5 + 0.5 * sin(r * 22.0 - t * 1.6 - K * 4.0), 10.0) * (0.25 + 0.5 * K);
+        col = col + P[3].rgb * smoothstep(0.02, 0.0, abs(f - 0.62)) * 0.35;
+        col = col * exp(-r * 1.1);
+        return col;
+    }
+    if (scene == 7u) {
+        // Skyline: a striped sun behind three rows of towers whose windows blink on the beat.
+        col = mix(P[2].rgb * 0.15, mix(P[0].rgb, P[3].rgb, 0.4) * 0.55, pow(uv.y, 2.2));
+        let sc = vec2<f32>(aspect * 0.5, 0.62);
+        let sd = length(q - sc);
+        let stripes = step(0.35, fract(uv.y * 26.0 - t * 0.4)) + step(uv.y, 0.55);
+        col = col + P[3].rgb * smoothstep(0.24, 0.235, sd) * min(stripes, 1.0) * 0.9;
+        col = col + P[0].rgb * exp(-sd * 5.0) * 0.25;
+        col = col + vec3<f32>(0.86, 0.9, 1.0) * stars(q, t) * smoothstep(0.6, 0.2, uv.y) * 0.5;
+        for (var l = 0; l < 3; l = l + 1) {
+            let fl = f32(l);
+            let wd = 9.0 + 7.0 * fl;
+            let x = q.x * wd + t * (0.15 + 0.35 * fl) + fl * 13.0;
+            let cell = floor(x);
+            let top = 1.0 - (0.18 + 0.16 * fl) - 0.22 * hash(vec2<f32>(cell, fl)) * (1.0 - 0.3 * fl);
+            if (uv.y > top) {
+                let shade = 0.02 + 0.025 * fl;
+                var b = P[2].rgb * shade;
+                let wx = fract(x) * 6.0;
+                let wy = (uv.y - top) * (60.0 - 12.0 * fl);
+                let win = step(0.35, fract(wx)) * step(0.4, fract(wy)) * step(0.15, fract(x)) * step(fract(x), 0.85);
+                let hw = hash(vec2<f32>(floor(wx) + cell * 7.0, floor(wy) + fl * 3.0));
+                let lit = step(0.72 - 0.25 * K, hw);
+                b = b + mix(P[1].rgb, P[3].rgb, hw) * win * lit * (0.25 + 0.2 * fl + 0.5 * K);
+                col = b;
+            }
+        }
+        return col;
+    }
+    if (scene == 8u) {
+        // Orbits: moons circle a bright core on tilted rings.
+        col = mix(P[2].rgb * 0.06, P[2].rgb * 0.35, pow(uv.y, 1.5));
+        col = col + vec3<f32>(0.86, 0.9, 1.0) * stars(q, t) * 0.7;
+        let e = vec2<f32>(c.x, c.y * 2.4);
+        let er = length(e);
+        col = col + P[3].rgb * (exp(-r * 14.0) * (1.2 + 1.5 * K) + exp(-r * 4.0) * 0.18);
+        for (var i = 0; i < 4; i = i + 1) {
+            let fi = f32(i);
+            let rad = 0.16 + 0.11 * fi;
+            col = col + mix(P[0].rgb, P[1].rgb, fi / 3.0) * smoothstep(0.004, 0.0, abs(er - rad)) * (0.25 + 0.3 * K);
+            let ang = t * (0.5 - 0.09 * fi) * select(1.0, -1.0, i % 2 == 1) + fi * 1.7;
+            let mp = vec2<f32>(cos(ang) * rad, sin(ang) * rad / 2.4);
+            let md = length(c - mp);
+            col = col + mix(P[1].rgb, P[0].rgb, fi / 3.0) * (smoothstep(0.018 - 0.002 * fi, 0.012 - 0.002 * fi, md) * 1.2 + exp(-md * 30.0) * 0.3);
+        }
+        return col;
+    }
+    if (scene == 9u) {
+        // Tide: glowing swell lines under a low moon.
+        col = mix(P[2].rgb * 0.08, P[2].rgb * 0.45, pow(uv.y, 1.3));
+        col = col + vec3<f32>(0.86, 0.9, 1.0) * stars(q, t) * smoothstep(0.55, 0.15, uv.y) * 0.8;
+        let mc = vec2<f32>(aspect * (0.3 + 0.4 * prog), 0.3);
+        let md = length(q - mc);
+        col = col + P[3].rgb * (smoothstep(0.07, 0.066, md) * 0.9 + exp(-md * 8.0) * 0.2);
+        for (var i = 0; i < 16; i = i + 1) {
+            let fi = f32(i);
+            let y = 0.5 + fi * 0.034 + 0.018 * (1.0 + fi * 0.15) * sin(q.x * (3.0 - fi * 0.08) + t * (0.6 + 0.05 * fi) + fi * 0.7) * (1.0 + 1.5 * K);
+            let glowv = exp(-abs(uv.y - y) * (420.0 - fi * 14.0));
+            let reflect = exp(-abs(q.x - mc.x) * 6.0) * 0.6;
+            col = col + mix(P[0].rgb, P[1].rgb, fi / 15.0) * glowv * (0.35 + reflect + 0.4 * K);
+        }
+        return col;
+    }
     if (scene == 0u) {
         // Drifting colour fields.
-        col = mix(vec3<f32>(0.030, 0.018, 0.090), vec3<f32>(0.085, 0.030, 0.150), uv.y) * 0.55 + G.pal[2].rgb * (0.015 + 0.035 * uv.y);
+        col = mix(vec3<f32>(0.030, 0.018, 0.090), vec3<f32>(0.085, 0.030, 0.150), uv.y) * 0.55 + P[2].rgb * (0.015 + 0.035 * uv.y);
         let boost = 0.34 + 0.16 * G.energy + 0.06 * G.pulse;
         for (var i = 0; i < 4; i = i + 1) {
             let f = f32(i);
             let c = vec2<f32>((0.5 + 0.42 * sin(t * (0.07 + 0.023 * f) + f * 2.1)) * aspect, 0.5 + 0.40 * cos(t * (0.06 + 0.019 * f) + f * 1.3));
             let dd = q - c;
-            col = col + G.pal[i].rgb * exp(-dot(dd, dd) * (3.2 - 0.4 * f)) * boost;
+            col = col + P[i].rgb * exp(-dot(dd, dd) * (3.2 - 0.4 * f)) * boost;
         }
         col = col + vec3<f32>(0.8, 0.85, 1.0) * stars(q, t) * 0.5;
     } else {
         // A night that unfolds with the song: the moon crosses the sky and fills,
         // meteors answer the combo, and the horizon warms toward the last bars.
-        let deep = G.pal[2].rgb;
+        let deep = P[2].rgb;
         col = mix(deep * 0.10, deep * 0.55 + vec3<f32>(0.004, 0.006, 0.014), pow(uv.y, 1.4));
         let haze = fbm(q * 2.2 + vec2<f32>(t * 0.006, 0.0));
-        col = col + G.pal[1].rgb * haze * haze * 0.16;
+        col = col + P[1].rgb * haze * haze * 0.16;
         col = col + vec3<f32>(0.86, 0.90, 1.0) * stars(q, t) * (0.85 + 0.3 * G.pulse);
 
         // Moon (an eclipsed sun in the ember scene).
@@ -302,28 +402,28 @@ fn fs_bg(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
             lit = 0.0;
             let corona = exp(-abs(md - rad) * (38.0 - 22.0 * prog)) * (0.7 + 0.5 * prog + 0.4 * G.pulse);
             let rays = 0.75 + 0.25 * sin(atan2(q.y - mc.y, q.x - mc.x) * 14.0 + t * 0.6);
-            col = col * (1.0 - disc) + G.pal[0].rgb * corona * rays * 1.5 + G.pal[3].rgb * exp(-md * 5.0) * 0.20;
+            col = col * (1.0 - disc) + P[0].rgb * corona * rays * 1.5 + P[3].rgb * exp(-md * 5.0) * 0.20;
         } else {
             if (!big) {
                 let off = rad * (0.45 + 1.75 * prog);
                 lit = disc * (1.0 - smoothstep(rad * 1.03, rad * 0.97, length(q - mc - vec2<f32>(off, -off * 0.2))));
             }
             let surface = 0.80 + 0.20 * fbm(q * 34.0) - 0.10 * fbm(q * 90.0);
-            let moon_col = mix(vec3<f32>(0.93, 0.95, 1.0), G.pal[0].rgb, 0.25);
+            let moon_col = mix(vec3<f32>(0.93, 0.95, 1.0), P[0].rgb, 0.25);
             col = col * (1.0 - disc * 0.9) + moon_col * lit * surface * 1.15;
-            col = col + G.pal[0].rgb * (exp(-md * md * 40.0) * 0.30 + exp(-md * 7.0) * 0.10) * (0.5 + 0.5 * prog + 0.3 * G.pulse);
+            col = col + P[0].rgb * (exp(-md * md * 40.0) * 0.30 + exp(-md * 7.0) * 0.10) * (0.5 + 0.5 * prog + 0.3 * G.pulse);
         }
 
         // Thin cloud drifting past.
         let cl = fbm(vec2<f32>(q.x * 1.5 - t * 0.014, q.y * 5.0 + 3.0));
-        col = col + G.pal[0].rgb * smoothstep(0.52, 0.9, cl) * 0.075;
+        col = col + P[0].rgb * smoothstep(0.52, 0.9, cl) * 0.075;
 
         // Aurora: always in the aurora scene, otherwise earned by the combo.
         let au = mix(0.55 * G.energy * G.energy, 0.75 + 0.4 * G.energy, f32(scene == 4u));
         if (au > 0.01) {
             let y0 = 0.20 + 0.07 * sin(q.x * 2.1 + t * 0.13) + 0.035 * sin(q.x * 5.3 - t * 0.21);
             let band = exp(-pow((uv.y - y0) / 0.10, 2.0)) * (0.45 + 0.55 * sin(q.x * 34.0 + t * 0.5 + fbm(q * 3.0) * 9.0));
-            col = col + mix(G.pal[0].rgb, G.pal[1].rgb, 0.5 + 0.5 * sin(q.x * 1.7 + t * 0.1)) * max(band, 0.0) * au * 0.42;
+            col = col + mix(P[0].rgb, P[1].rgb, 0.5 + 0.5 * sin(q.x * 1.7 + t * 0.1)) * max(band, 0.0) * au * 0.42;
         }
 
         // Meteors.
@@ -341,14 +441,104 @@ fn fs_bg(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
         }
 
         if (scene == 2u) {
-            col = col + mix(G.pal[0].rgb, vec3<f32>(1.0), 0.35) * motes(q, t, 1.0) * 0.55;
+            col = col + mix(P[0].rgb, vec3<f32>(1.0), 0.35) * motes(q, t, 1.0) * 0.55;
         }
         if (scene == 3u) {
-            col = col + mix(G.pal[0].rgb, G.pal[3].rgb, 0.5) * motes(q, t, -1.0) * 0.9;
+            col = col + mix(P[0].rgb, P[3].rgb, 0.5) * motes(q, t, -1.0) * 0.9;
         }
         // Dawn gathers under the last bars.
-        col = col + G.pal[3].rgb * smoothstep(0.78, 1.0, prog) * pow(uv.y, 2.5) * 0.45;
+        col = col + P[3].rgb * smoothstep(0.78, 1.0, prog) * pow(uv.y, 2.5) * 0.45;
     }
+    return col;
+}
+
+// Beat decorations over every world: light rays on kicks, tumbling shapes, screentone,
+// colour inversions on snares, and shock rings and a speed burst on drops.
+fn chaos(base: vec3<f32>, q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
+    var col = base;
+    let K = G.world.y;
+    let snap = G.prev[1].a;
+    let da = G.prev[2].a;
+    let E = G.energy;
+    let c = q - vec2<f32>(aspect * 0.5, 0.5);
+    let r = length(c);
+    let a = atan2(c.y, c.x);
+    // Rays that flare on every kick.
+    let rays = pow(abs(sin(a * 9.0 + t * 0.4)), 24.0) * smoothstep(0.05, 0.5, r) * exp(-r * 1.2);
+    col = col + G.pal[0].rgb * rays * K * K * 0.7;
+    // Tumbling outlined shapes: triangles, squares and hexagons, more of them when it is loud.
+    for (var i = 0; i < 9; i = i + 1) {
+        let fi = f32(i);
+        let h1 = hash(vec2<f32>(fi, 1.7));
+        let h2 = hash(vec2<f32>(fi, 8.3));
+        if (h1 > 0.25 + 0.6 * (1.0 - E)) { continue; }
+        let orbit = 0.25 + 0.55 * h2;
+        let ang = t * (0.15 + 0.3 * h1) * select(1.0, -1.0, i % 2 == 0) + fi * 2.4;
+        let pc = vec2<f32>(cos(ang) * orbit * aspect * 0.6, sin(ang) * orbit * 0.45);
+        let size = (0.035 + 0.05 * h2) * (1.0 + 0.6 * K);
+        let lp = rot(c - pc, t * (0.8 + h1 * 2.0) * select(1.0, -1.0, i % 3 == 0));
+        let n = 3.0 + floor(h2 * 3.0) + select(0.0, 1.0, h2 > 0.66);
+        let seg = 6.2831853 / n;
+        let la = atan2(lp.y, lp.x);
+        let dd = length(lp) * cos(abs(fract(la / seg + 0.5) - 0.5) * seg);
+        let edge = smoothstep(0.004, 0.0, abs(dd - size));
+        col = col + mix(G.pal[1].rgb, G.pal[3].rgb, h1) * edge * (0.45 + 0.8 * K);
+    }
+    // Screentone dots in the corners, swelling with the beat.
+    let cell = q * 70.0;
+    let dot = length(fract(cell) - vec2<f32>(0.5));
+    let corner = smoothstep(0.35, 0.75, r);
+    col = col + G.pal[1].rgb * smoothstep(0.22 + 0.2 * K, 0.12 + 0.2 * K, dot) * corner * (0.05 + 0.18 * K) * (0.5 + E);
+    // Snares swap the backdrop's colours for a blink.
+    if (snap > 0.25) {
+        col = mix(col, col.gbr * 2.2 + G.pal[1].rgb * 0.12, smoothstep(0.25, 0.9, snap) * 0.8);
+    }
+    // Drops: rings race outward, a speed burst streaks past, warning stripes sweep through.
+    if (da < 2.0) {
+        let life = 1.0 - da / 2.0;
+        for (var k = 0; k < 3; k = k + 1) {
+            let rr = da * (0.9 + 0.45 * f32(k)) - 0.05 * f32(k);
+            col = col + mix(G.pal[0].rgb, vec3<f32>(1.0), 0.3) * exp(-abs(r - rr) * 55.0) * life * 1.3;
+        }
+        let lane = floor((a + 3.14159) * 40.0);
+        let lh = hash(vec2<f32>(lane, 4.0));
+        let streak = fract(r * 2.0 - da * 5.0 - lh * 3.0);
+        col = col + G.pal[3].rgb * step(0.65, lh) * pow(streak, 10.0) * smoothstep(0.1, 0.6, r) * life * 1.2;
+        let stripe = step(0.5, fract((q.x + q.y) * 9.0 - t * 3.0));
+        let band = smoothstep(0.08, 0.0, abs(q.y - (1.2 - da * 0.9)));
+        col = mix(col, mix(G.pal[0].rgb, vec3<f32>(0.02), stripe), band * life * 0.6);
+    }
+    return col;
+}
+
+@fragment
+fn fs_bg(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let uv0 = p.xy / G.screen;
+    let aspect = G.screen.x / G.screen.y;
+    let t = G.time;
+    let prog = clamp(G.pad, 0.0, 1.0);
+    // Backdrop camera: each section turns and zooms the world slowly; drops swing it.
+    let ctr = vec2<f32>(aspect * 0.5, 0.5);
+    let qc = rot(vec2<f32>(uv0.x * aspect, uv0.y) - ctr, G.world.z) / max(G.world.w, 0.2) + ctr;
+    let uvc = vec2<f32>(qc.x / aspect, qc.y);
+    for (var i = 0; i < 4; i = i + 1) { P[i] = G.pal[i]; }
+    var col = scene_col(u32(G.pal[0].a + 0.5), uvc, qc, aspect, t, prog);
+    let wipe = G.world.x;
+    if (wipe < 0.999) {
+        // The new world opens out of the centre over the old one.
+        for (var i = 0; i < 4; i = i + 1) { P[i] = G.prev[i]; }
+        let old = scene_col(u32(G.prev[0].a + 0.5), uvc, qc, aspect, t, prog);
+        let e = 1.0 - pow(1.0 - wipe, 3.0);
+        let rad = e * (length(vec2<f32>(aspect, 1.0)) * 0.5 + 0.05);
+        let d = length(vec2<f32>(uv0.x * aspect, uv0.y) - ctr);
+        let m = smoothstep(rad, rad - 0.03, d);
+        col = mix(old, col, m) + mix(G.pal[0].rgb, vec3<f32>(1.0), 0.4) * exp(-abs(d - rad) * 70.0) * (1.0 - wipe) * 1.4;
+    }
+    if (G.prev[3].a > 0.5) {
+        col = chaos(col, qc, aspect, t);
+    }
+    let q = vec2<f32>(uv0.x * aspect, uv0.y);
+    let uv = uv0;
 
     // Speed lines that wake up with the combo.
     let lane = floor(uv.x * 150.0);

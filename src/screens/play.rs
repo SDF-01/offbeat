@@ -46,6 +46,44 @@ pub struct Play {
     has_cover: bool,
     /// The pause menu is tucked away so the whole highway can be read.
     menu_hidden: bool,
+    /// The song's worlds, one per section.
+    sections: Vec<crate::worlds::Section>,
+    /// Section on screen, the world it replaced, and how far the change has got (0..1).
+    world_idx: usize,
+    world_prev: (u32, [u32; 4]),
+    wipe: f32,
+    /// Decaying camera swing from the last drop (radians).
+    swing: f32,
+    /// Seconds since the last drop, and the word stamped across the screen for it.
+    drop_age: f32,
+    stamp: usize,
+}
+
+/// Words slammed across the backdrop on a drop.
+const STAMPS: [&str; 8] = ["覚醒", "限界突破", "全開", "爆走", "閃光", "無限", "超新星", "最高潮"];
+
+/// Plans a song's worlds; with the backing track's beats when it has been listened to.
+fn plan_worlds(song: &Song, beats: Option<(&crate::backing::Beats, f64)>) -> Vec<crate::worlds::Section> {
+    let seed = crate::worlds::seed_of(&song.title);
+    match beats {
+        Some((b, offset)) => {
+            let drops: Vec<f64> = b.cues.iter().filter(|c| c.1 == crate::backing::Cue::Drop).map(|c| c.0 - offset).collect();
+            let loud = |a: f64, z: f64| {
+                let n = ((z - a) / 0.25).ceil().max(1.0) as usize;
+                (0..n).map(|i| b.energy_at(offset + a + i as f64 * 0.25)).sum::<f32>() / n as f32
+            };
+            crate::worlds::plan(&song.bars, &drops, loud, seed)
+        }
+        None => {
+            // No backing: how busy the piano is stands in for how loud the music is.
+            let mean = song.notes.len() as f64 / song.duration.max(1.0);
+            let busy = |a: f64, z: f64| {
+                let n = song.notes.iter().filter(|x| x.start >= a && x.start < z).count() as f64;
+                (n / (z - a).max(0.5) / (mean * 1.6).max(0.1)) as f32
+            };
+            crate::worlds::plan(&song.bars, &[], busy, seed)
+        }
+    }
 }
 
 /// How long the opening title card shows before the count-in.
@@ -129,7 +167,8 @@ impl Play {
             ctx.audio.load_backing(path, backing_ready.clone());
             offset
         });
-        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false, beats: None, beat_t: f64::MIN, intro: Some(0.0), has_cover, menu_hidden: false }
+        let sections = plan_worlds(&song, None);
+        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false, beats: None, beat_t: f64::MIN, intro: Some(0.0), has_cover, menu_hidden: false, sections, world_idx: 0, world_prev: (0, [0; 4]), wipe: 1.0, swing: 0.0, drop_age: 99.0, stamp: 0 }
     }
 
     /// Keeps the backing track where the song is: same place, same tempo, stopped while the
@@ -140,6 +179,8 @@ impl Play {
             match self.backing_ready.lock().unwrap().take() {
                 Some(Ok(beats)) => {
                     self.backing_loaded = true;
+                    self.sections = plan_worlds(&self.session.song, Some((&beats, offset)));
+                    self.world_idx = self.world_idx.min(self.sections.len().saturating_sub(1));
                     self.beats = Some(beats);
                 }
                 Some(Err(e)) => {
@@ -168,8 +209,59 @@ impl Play {
             match cue {
                 crate::backing::Cue::Kick => self.fx.kick(k),
                 crate::backing::Cue::Snap => self.fx.snap(k),
-                crate::backing::Cue::Drop => self.fx.quake(w * 0.5, hit_y - 40.0, w, crate::theme::a()),
+                crate::backing::Cue::Drop => {
+                    self.fx.quake(w * 0.5, hit_y - 40.0, w, crate::theme::a());
+                    self.drop_age = 0.0;
+                    self.stamp = (self.stamp + 1 + (now * 7.0) as usize % 3) % STAMPS.len();
+                }
             }
+        }
+    }
+
+    /// Moves through the song's worlds: a new one opens out of the centre at each section,
+    /// the backdrop camera drifts, and drops swing the whole picture.
+    fn update_world(&mut self, ctx: &mut Ctx, dt: f32) {
+        if !ctx.store.settings.worlds || self.sections.is_empty() {
+            return;
+        }
+        let t = self.session.time;
+        let i = crate::worlds::at(&self.sections, t);
+        let pal = |s: &crate::worlds::Section| crate::worlds::PALETTES[s.palette];
+        if i != self.world_idx {
+            let old = self.sections[self.world_idx.min(self.sections.len() - 1)];
+            self.world_prev = (old.scene, pal(&old));
+            self.world_idx = i;
+            self.wipe = 0.0;
+            if self.sections[i].drop && self.intro.is_none() {
+                let dir = if i % 2 == 0 { 1.0 } else { -1.0 };
+                self.swing = 0.055 * dir;
+                if self.drop_age > 1.0 {
+                    self.drop_age = 0.0;
+                    self.stamp = (self.stamp + 3) % STAMPS.len();
+                }
+            }
+        }
+        let sec = self.sections[i];
+        self.wipe = (self.wipe + dt / if sec.drop { 0.45 } else { 0.9 }).min(1.0);
+        self.swing *= (-dt * 2.2).exp();
+        self.drop_age += dt;
+        let local = (t - sec.start.max(0.0)).max(0.0) as f32;
+        let fxk = ctx.store.settings.fx.min(1.2);
+        let kick = self.fx.zoom.min(1.0);
+        ctx.fp.world = Some(crate::gfx::World {
+            scene: sec.scene,
+            pal: pal(&sec),
+            prev_scene: self.world_prev.0,
+            prev_pal: self.world_prev.1,
+            wipe: self.wipe,
+            kick,
+            angle: sec.spin * local + self.swing * 9.0 + 0.04 * kick * fxk * if i % 2 == 0 { 1.0 } else { -1.0 },
+            zoom: (1.0 + sec.drift * local).clamp(0.8, 1.3) + 0.14 * kick * fxk,
+            snap: self.fx.flicker.min(1.0) * fxk,
+            drop_age: self.drop_age,
+        });
+        if ctx.store.settings.shake && ctx.store.settings.beat_fx {
+            ctx.fp.roll = self.swing * fxk;
         }
     }
 
@@ -379,6 +471,8 @@ impl Play {
         ctx.fp.flicker = self.fx.flicker * fxk;
         ctx.fp.zoom = self.fx.zoom * fxk;
         ctx.fp.tear = if ctx.store.settings.glitch { self.fx.tear * fxk } else { 0.0 };
+        self.update_world(ctx, dt);
+        ctx.fp.steady = hit_y / h;
 
         let s = &self.session;
         let song = s.song.clone();
@@ -387,6 +481,19 @@ impl Play {
         // ---- World: highway ----
         ctx.cv.layer = Layer::World;
         ctx.cv.shake = self.fx.shake_offset();
+        if ctx.store.settings.kana && ctx.store.settings.beat_fx && self.drop_age < 1.4 {
+            // A drop slams a word across the backdrop, behind the notes.
+            let a = self.drop_age;
+            let k = 1.0 + 1.8 * (-a * 13.0).exp();
+            let fade = if a < 1.0 { 1.0 } else { (1.4 - a) / 0.4 } * 0.34;
+            let size = (h * 0.24 * k).min(w * 0.5);
+            let word = STAMPS[self.stamp];
+            let y = h * 0.40 - size * 0.5;
+            let split = 4.0 + 26.0 * (-a * 6.0).exp();
+            ctx.cv.text(word, w * 0.5 - split, y, TextStyle::new(size, Font::Display, alpha(hex(0xff2a6a), fade * 0.7)).slant(-0.12).center());
+            ctx.cv.text(word, w * 0.5 + split, y, TextStyle::new(size, Font::Display, alpha(hex(0x2ae0ff), fade * 0.7)).slant(-0.12).center());
+            ctx.cv.text(word, w * 0.5, y, TextStyle::new(size, Font::Display, alpha(WHITE, fade)).grad(alpha(crate::theme::a(), fade)).slant(-0.12).center());
+        }
         let cv = &mut ctx.cv;
         cv.grad(Rect::new(-20.0, 0.0, w + 40.0, hit_y), 0.0, [0.0, 0.0, 0.02, 0.06], [0.0, 0.0, 0.03, 0.40]);
         // The highway: by default an angled 3D track that narrows toward a vanishing point.
@@ -860,6 +967,8 @@ impl Play {
             }
             (a, b, halo)
         };
+        // The piano never shakes, so it can always be read.
+        cv.shake = (0.0, 0.0);
         for p in (PITCH_MIN..=PITCH_MAX).filter(|p| !is_black(*p)) {
             let (x, kw, _) = key_rect(p, w);
             let down = lit[p as usize].is_some() || ctx.held[p as usize];
