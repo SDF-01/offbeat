@@ -331,3 +331,185 @@ mod tests {
         assert_eq!(resample(&d, 44100.0, 48000.0).len(), 48000 * 2);
     }
 }
+
+/// What happens in the music at one moment, found by listening to the backing track.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Cue {
+    /// A low hit: kick drum or bass.
+    Kick,
+    /// A bright hit: snare, clap, cymbal, a stab.
+    Snap,
+    /// The music suddenly gets much bigger: a drop or the start of a chorus.
+    Drop,
+}
+
+/// Beat cues and loudness of a backing track, in track seconds.
+#[derive(Default)]
+pub struct Beats {
+    /// (time, cue, strength 0..1), sorted by time.
+    pub cues: Vec<(f64, Cue, f32)>,
+    /// Loudness 0..1 every `HOP` seconds, smoothed.
+    pub energy: Vec<f32>,
+}
+
+/// Analysis resolution in seconds.
+pub const HOP: f64 = 0.01;
+
+impl Beats {
+    /// Loudness at track time `t`.
+    pub fn energy_at(&self, t: f64) -> f32 {
+        if t < 0.0 || self.energy.is_empty() {
+            return 0.0;
+        }
+        self.energy.get((t / HOP) as usize).copied().unwrap_or(0.0)
+    }
+}
+
+/// Percentile of a slice (0..1), ignoring order.
+fn pct(v: &[f32], p: f32) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    let mut s: Vec<f32> = v.to_vec();
+    s.sort_by(|a, b| a.total_cmp(b));
+    s[((s.len() - 1) as f32 * p) as usize]
+}
+
+/// Onsets in one band's envelope: peaks of rising energy that stand out from their surroundings.
+fn onsets(env: &[f32], min_gap: usize) -> Vec<(usize, f32)> {
+    let n = env.len();
+    let flux: Vec<f32> = (0..n).map(|i| {
+        let before = env[i.saturating_sub(3)..i].iter().copied().fold(0.0f32, f32::max);
+        (env[i] - before).max(0.0)
+    }).collect();
+    let scale = pct(&flux.iter().copied().filter(|f| *f > 0.0).collect::<Vec<_>>(), 0.97).max(1e-9);
+    let mut out: Vec<(usize, f32)> = Vec::new();
+    let w = 50; // half a second each side for the local threshold
+    let mut i = 0;
+    while i < n {
+        let lo = i.saturating_sub(w);
+        let hi = (i + w).min(n);
+        let local = flux[lo..hi].iter().sum::<f32>() / (hi - lo) as f32;
+        let is_peak = flux[i] > 0.0 && (i.saturating_sub(4)..(i + 5).min(n)).all(|j| flux[j] <= flux[i]);
+        if is_peak && flux[i] > local * 2.2 + scale * 0.12 {
+            if out.last().map_or(true, |l| i - l.0 >= min_gap) {
+                out.push((i, (flux[i] / scale).min(1.0)));
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Listens to a track and finds its kicks, bright hits and drops.
+pub fn analyze(t: &Track) -> Beats {
+    let hop = (t.sr as f64 * HOP) as usize;
+    if hop == 0 || t.frames() < hop * 10 {
+        return Beats::default();
+    }
+    // Two simple filters split the low end (kick, bass) from the bright top (snare, hats).
+    let lp = |fc: f32| 1.0 - (-std::f32::consts::TAU * fc / t.sr).exp();
+    let (a_low, a_high) = (lp(150.0), lp(2500.0));
+    let (mut low, mut top) = (0.0f32, 0.0f32);
+    let n = t.frames() / hop;
+    let (mut e_low, mut e_high, mut e_all) = (vec![0.0f32; n], vec![0.0f32; n], vec![0.0f32; n]);
+    for k in 0..n {
+        let (mut sl, mut sh, mut sa) = (0.0f32, 0.0f32, 0.0f32);
+        for i in k * hop..(k + 1) * hop {
+            let x = (t.data[i * 2] + t.data[i * 2 + 1]) * 0.5;
+            low += (x - low) * a_low;
+            top += (x - top) * a_high;
+            let high = x - top;
+            sl += low * low;
+            sh += high * high;
+            sa += x * x;
+        }
+        let m = hop as f32;
+        e_low[k] = (sl / m).sqrt();
+        e_high[k] = (sh / m).sqrt();
+        e_all[k] = (sa / m).sqrt();
+    }
+    let mut cues: Vec<(f64, Cue, f32)> = Vec::new();
+    for (i, s) in onsets(&e_low, 18) {
+        cues.push((i as f64 * HOP, Cue::Kick, s));
+    }
+    for (i, s) in onsets(&e_high, 9) {
+        cues.push((i as f64 * HOP, Cue::Snap, s));
+    }
+    // Loudness, smoothed over a quarter second, scaled so the loud parts reach 1.
+    let mut energy = vec![0.0f32; n];
+    let mut acc = 0.0f32;
+    for k in 0..n {
+        acc += (e_all[k] - acc) * 0.04;
+        energy[k] = acc;
+    }
+    let top_e = pct(&energy, 0.95).max(1e-9);
+    for e in energy.iter_mut() {
+        *e = (*e / top_e).min(1.0);
+    }
+    // Drops: the last two seconds are far louder than the four before them.
+    let (w_now, w_before) = (200usize, 400usize);
+    let mut last_drop: Option<usize> = None;
+    for k in w_before..n.saturating_sub(w_now) {
+        let before = energy[k - w_before..k].iter().sum::<f32>() / w_before as f32;
+        let after = energy[k..k + w_now].iter().sum::<f32>() / w_now as f32;
+        if after > 0.45 && after > before * 1.45 + 0.05 && last_drop.map_or(true, |d| k - d > 800) {
+            // Land it on the first kick where the sound really opens up.
+            let base = e_all[k - w_before..k].iter().sum::<f32>() / w_before as f32;
+            let lift = |c: &(f64, Cue, f32)| {
+                let i = (c.0 / HOP) as usize;
+                e_all[i..(i + 25).min(n)].iter().sum::<f32>() / 25.0 / base.max(1e-9)
+            };
+            let window = |c: &&(f64, Cue, f32)| c.1 == Cue::Kick && c.0 >= k as f64 * HOP - 0.2 && c.0 <= k as f64 * HOP + 2.0;
+            let at = cues.iter().filter(window).find(|c| lift(c) > 2.5).or_else(|| cues.iter().filter(window).max_by(|a, b| lift(a).total_cmp(&lift(b)))).map_or(k as f64 * HOP, |c| c.0);
+            cues.push((at, Cue::Drop, ((after - before) / after).clamp(0.4, 1.0)));
+            last_drop = Some(k);
+        }
+    }
+    cues.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Beats { cues, energy }
+}
+
+#[cfg(test)]
+mod beat_tests {
+    use super::*;
+
+    /// A quiet pad for 6 s, then a loud section; kicks on every beat at 120 bpm, snares on 2 and 4.
+    fn song(sr: f32) -> Track {
+        let n = (sr * 14.0) as usize;
+        let mut data = vec![0.0f32; n * 2];
+        let mut seed = 1u32;
+        for i in 0..n {
+            let t = i as f32 / sr;
+            let loud = if t >= 6.0 { 1.0 } else { 0.15 };
+            let beat = (t / 0.5).fract() * 0.5;
+            let mut x = (std::f32::consts::TAU * 220.0 * t).sin() * 0.05;
+            if beat < 0.12 {
+                x += (std::f32::consts::TAU * 55.0 * beat).sin() * (-beat * 30.0).exp() * 0.8 * loud;
+            }
+            let bar_beat = ((t / 0.5) as i32) % 2;
+            if bar_beat == 1 && beat < 0.08 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                x += ((seed >> 9) as f32 / 4_194_304.0 - 1.0) * (-beat * 40.0).exp() * 0.5 * loud;
+            }
+            data[i * 2] = x;
+            data[i * 2 + 1] = x;
+        }
+        Track { sr, data }
+    }
+
+    #[test]
+    fn finds_kicks_snaps_and_the_drop() {
+        let b = analyze(&song(16000.0));
+        let kicks: Vec<f64> = b.cues.iter().filter(|c| c.1 == Cue::Kick && c.0 > 6.2).map(|c| c.0).collect();
+        // A kick every half second in the loud part, each close to the beat.
+        assert!(kicks.len() >= 13, "{} kicks", kicks.len());
+        assert!(kicks.iter().all(|k| ((k / 0.5).round() * 0.5 - k).abs() < 0.04), "{kicks:?}");
+        let snaps = b.cues.iter().filter(|c| c.1 == Cue::Snap && c.0 > 6.2).count();
+        assert!(snaps >= 6, "{snaps} snaps");
+        let drops: Vec<f64> = b.cues.iter().filter(|c| c.1 == Cue::Drop).map(|c| c.0).collect();
+        assert_eq!(drops.len(), 1, "{drops:?}");
+        assert!((drops[0] - 6.0).abs() < 0.5, "{drops:?}");
+        assert!(b.energy_at(10.0) > 0.6 && b.energy_at(3.0) < 0.5);
+    }
+}

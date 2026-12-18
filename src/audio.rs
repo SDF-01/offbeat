@@ -483,12 +483,14 @@ impl Audio {
     }
 
     /// Decodes a backing track on its own thread and hands it to the player when ready.
-    /// `done` is set once it has loaded or failed.
-    pub fn load_backing(&self, path: std::path::PathBuf, done: std::sync::Arc<std::sync::Mutex<Option<Result<(), String>>>>) {
+    /// `done` is set once it has loaded (with its beat cues) or failed.
+    pub fn load_backing(&self, path: std::path::PathBuf, done: std::sync::Arc<std::sync::Mutex<Option<Result<std::sync::Arc<crate::backing::Beats>, String>>>>) {
         let (tx, sr) = (self.tx.clone(), self.sample_rate);
         std::thread::spawn(move || {
             let r = crate::backing::decode(&path, sr).map(|t| {
-                let _ = tx.send(Cmd::Backing(Some(std::sync::Arc::new(t))));
+                let t = std::sync::Arc::new(t);
+                let _ = tx.send(Cmd::Backing(Some(t.clone())));
+                std::sync::Arc::new(crate::backing::analyze(&t))
             });
             *done.lock().unwrap() = Some(r);
         });

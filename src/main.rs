@@ -253,7 +253,7 @@ impl Running {
         ctx.cv.shake = (0.0, 0.0);
         ctx.cv.text.poll();
         ctx.ui.begin(dt);
-        ctx.fp = FrameParams { time: ctx.time, energy: 0.1, pulse: 0.0, bloom: 0.9 * ctx.store.settings.bloom, horizon: 0.0, progress: 0.97 };
+        ctx.fp = FrameParams { time: ctx.time, energy: 0.1, pulse: 0.0, bloom: 0.9 * ctx.store.settings.bloom, horizon: 0.0, progress: 0.97, ..Default::default() };
         ctx.cv.ornate = ctx.store.settings.note_style == 1;
         theme::set(ctx.store.settings.theme);
 

@@ -83,7 +83,7 @@ fn slant(ctx: &mut Ctx, r: Rect, shear: f32, top: C, bottom: C, additive: bool) 
 impl Library {
     pub fn new(selected: Option<usize>) -> Self {
         let art = exercises::catalogue().into_iter().map(|e| (e.id.clone(), (e.key_label.clone(), e.pcs, e.tonic()))).collect();
-        let mut l = Self { shelf: 0, cursor: 0, pos: 0.0, mode: 0, hands: 1, speed: 1.0, wheel: 0.0, confirm_remove: false, art, pending: None };
+        let mut l = Self { shelf: 0, cursor: 0, pos: 0.0, mode: 2, hands: 1, speed: 1.0, wheel: 0.0, confirm_remove: false, art, pending: None };
         l.pending = selected.or(Some(LAST.load(Ordering::Relaxed)).filter(|i| *i != usize::MAX));
         l
     }

@@ -134,11 +134,16 @@ pub struct Canvas {
     /// Logical size.
     pub w: f32,
     pub h: f32,
+    /// A picture (RGBA, ART x ART) waiting to be uploaded for `image` to draw.
+    pub art: Option<Vec<u8>>,
 }
+
+/// Side of the square picture texture (cover art).
+pub const ART: usize = 512;
 
 impl Canvas {
     pub fn new() -> Self {
-        Self { world: Vec::new(), ui: Vec::new(), text: TextAtlas::new(), scale: 1.0, layer: Layer::Ui, ornate: true, shake: (0.0, 0.0), w: 1280.0, h: 720.0 }
+        Self { world: Vec::new(), ui: Vec::new(), text: TextAtlas::new(), scale: 1.0, layer: Layer::Ui, ornate: true, shake: (0.0, 0.0), w: 1280.0, h: 720.0, art: None }
     }
 
     pub fn push(&mut self, mut q: Quad) {
@@ -157,6 +162,15 @@ impl Canvas {
 
     fn base(r: Rect, radius: f32, kind: f32) -> Quad {
         Quad { pos: [r.cx(), r.cy()], half: [r.w * 0.5, r.h * 0.5], p: [radius, 0.0, 0.0, kind], ..Default::default() }
+    }
+
+    /// Draws the current picture (see `art`) in `r`, rounded, multiplied by `tint`.
+    pub fn image(&mut self, r: Rect, radius: f32, tint: C) {
+        let mut q = Self::base(r, radius, 0.0);
+        q.color = tint;
+        q.color2 = tint;
+        q.p[3] = 7.0;
+        self.push(q);
     }
 
     pub fn rect(&mut self, r: Rect, radius: f32, color: C) {
@@ -412,6 +426,12 @@ pub struct FrameParams {
     pub progress: f32,
     /// Height (0..1 of the screen) where the neon grid floor starts; 0 hides it.
     pub horizon: f32,
+    /// 0..1 bright strobe over the whole picture.
+    pub flicker: f32,
+    /// 0..1 zoom punch toward the centre.
+    pub zoom: f32,
+    /// 0..1 horizontal tearing of the picture.
+    pub tear: f32,
 }
 
 struct Targets {
@@ -438,6 +458,8 @@ pub struct Gfx {
     composite_buf: wgpu::Buffer,
     atlas_tex: wgpu::Texture,
     atlas_view: wgpu::TextureView,
+    art_tex: wgpu::Texture,
+    art_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     inst: [wgpu::Buffer; 2],
     inst_cap: [usize; 2],
@@ -486,6 +508,31 @@ fn layout_4(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
             tex(1),
             tex(2),
             wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+        ],
+    })
+}
+
+/// The quad layout: `layout_4` plus the picture texture at binding 4.
+fn layout_quad(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let tex = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("quad"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                count: None,
+            },
+            tex(1),
+            tex(2),
+            wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+            tex(4),
         ],
     })
 }
@@ -569,7 +616,7 @@ impl Gfx {
             color_space: Default::default(),
         };
 
-        let quad_layout = layout_4(&device, "quad");
+        let quad_layout = layout_quad(&device);
         let post_layout = layout_4(&device, "post");
         let quad_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("quad"), source: wgpu::ShaderSource::Wgsl(include_str!("quad.wgsl").into()) });
         let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(include_str!("post.wgsl").into()) });
@@ -592,6 +639,18 @@ impl Gfx {
             texture_binding_view_dimension: None,
         });
         let atlas_view = atlas_tex.create_view(&Default::default());
+        let art_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("art"),
+            size: wgpu::Extent3d { width: ART as u32, height: ART as u32, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let art_view = art_tex.create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -624,6 +683,8 @@ impl Gfx {
             pipe_post_final,
             atlas_tex,
             atlas_view,
+            art_tex,
+            art_view,
             sampler,
             targets: None,
         };
@@ -687,7 +748,17 @@ impl Gfx {
         };
         let glass = chain(3, None);
         let bloom = chain(4, Some(0.95));
-        let quad_bind = bind_4(&self.device, &self.quad_layout, &self.globals_buf, &self.atlas_view, &glass, &self.sampler);
+        let quad_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("quad"),
+            layout: &self.quad_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: self.globals_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.atlas_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&glass) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.art_view) },
+            ],
+        });
         let composite_bind = bind_4(&self.device, &self.post_layout, &self.composite_buf, &scene, &bloom, &self.sampler);
         self.targets = Some(Targets { scene, quad_bind, passes, composite_bind });
     }
@@ -718,12 +789,20 @@ impl Gfx {
             );
             cv.text.dirty = false;
         }
+        if let Some(px) = cv.art.take().filter(|p| p.len() == ART * ART * 4) {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.art_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &px,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(ART as u32 * 4), rows_per_image: Some(ART as u32) },
+                wgpu::Extent3d { width: ART as u32, height: ART as u32, depth_or_array_layers: 1 },
+            );
+        }
         let (w, h) = (self.config.width as f32, self.config.height as f32);
         let globals = Globals { screen: [w, h], time: fp.time, energy: fp.energy, pulse: fp.pulse, mood: fp.horizon, scale: cv.scale, pad: fp.progress, pal: crate::theme::cur().bg.map(hex) };
         let mut globals = globals;
         globals.pal[0][3] = crate::theme::cur().scene as f32;
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
-        self.queue.write_buffer(&self.composite_buf, 0, bytemuck::cast_slice(&[1.0 / w, 1.0 / h, 3.0, fp.bloom, fp.pulse, 0.0, 0.0, 0.0f32]));
+        self.queue.write_buffer(&self.composite_buf, 0, bytemuck::cast_slice(&[1.0 / w, 1.0 / h, 3.0, fp.bloom, fp.pulse, fp.flicker, fp.zoom, fp.tear]));
         let (nw, nu) = (cv.world.len() as u32, cv.ui.len() as u32);
         let world = std::mem::take(&mut cv.world);
         let ui = std::mem::take(&mut cv.ui);

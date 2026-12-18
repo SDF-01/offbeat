@@ -47,11 +47,13 @@ pub struct Settings {
     /// Play a song's backing track (the other instruments) when it has one.
     pub backing: bool,
     pub backing_volume: f32,
+    /// Flicker, shake and quakes in time with a song's backing track.
+    pub beat_fx: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { midi_device: None, volume: 0.8, echo: true, latency_ms: 0.0, note_speed: 1.0, fx: 1.0, note_names: true, theme: 0, bloom: 1.0, shake: true, bolts: true, slashes: true, fever: true, kana: true, grid: true, glitch: true, combo_ghost: true, combo_banners: true, hit_style: 0, note_style: 0, fingers: true, flat_highway: false, voice: "Concert Grand".into(), reverb: 0.35, backing: true, backing_volume: 0.7 }
+        Self { midi_device: None, volume: 0.8, echo: true, latency_ms: 0.0, note_speed: 1.0, fx: 1.0, note_names: true, theme: 0, bloom: 1.0, shake: true, bolts: true, slashes: true, fever: true, kana: true, grid: true, glitch: true, combo_ghost: true, combo_banners: true, hit_style: 0, note_style: 0, fingers: true, flat_highway: false, voice: "Concert Grand".into(), reverb: 0.35, backing: true, backing_volume: 0.7, beat_fx: true }
     }
 }
 
@@ -79,6 +81,8 @@ pub struct SongEntry {
     pub backing: String,
     /// Where song time zero falls in the backing track, in seconds.
     pub backing_offset: f64,
+    /// Cover art file inside the songs folder; empty for none.
+    pub cover: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -185,7 +189,7 @@ impl Store {
         if let Some(i) = existing {
             std::fs::write(self.dir.join("songs").join(&self.songs[i].file), bytes).map_err(|e| format!("Could not save the song ({e})"))?;
             let e = &mut self.songs[i];
-            *e = SongEntry { plays: e.plays, backing: std::mem::take(&mut e.backing), backing_offset: e.backing_offset, ..entry_for(&song, e.id, e.file.clone()) };
+            *e = SongEntry { plays: e.plays, backing: std::mem::take(&mut e.backing), backing_offset: e.backing_offset, cover: std::mem::take(&mut e.cover), ..entry_for(&song, e.id, e.file.clone()) };
             self.save();
             return Ok(i);
         }
@@ -242,6 +246,7 @@ impl Store {
             Some((ext, audio)) => self.set_backing_bytes(i, ext, audio, pkg.backing_offset)?,
             None => self.set_backing(i, None, 0.0)?,
         }
+        self.set_cover(i, pkg.cover.as_ref().map(|(e, b)| (e.as_str(), b.as_slice())))?;
         Ok(i)
     }
 
@@ -259,7 +264,49 @@ impl Store {
             }
             None => None,
         };
-        crate::package::Package { title: e.title.clone(), midi, backing, backing_offset: e.backing_offset }.write()
+        let cover = match self.cover(i) {
+            Some(p) => {
+                let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("png").to_lowercase();
+                Some((ext, std::fs::read(&p).map_err(|e| format!("Could not open the cover picture ({e})"))?))
+            }
+            None => None,
+        };
+        crate::package::Package { title: e.title.clone(), midi, backing, backing_offset: e.backing_offset, cover }.write()
+    }
+
+    /// The cover art of song `i`, when it has one.
+    pub fn cover(&self, i: usize) -> Option<PathBuf> {
+        let e = self.songs.get(i)?;
+        if e.cover.is_empty() {
+            return None;
+        }
+        let p = self.dir.join("songs").join(&e.cover);
+        p.exists().then_some(p)
+    }
+
+    /// Saves a picture (extension and bytes) as song `i`'s cover; `None` removes it.
+    pub fn set_cover(&mut self, i: usize, pic: Option<(&str, &[u8])>) -> Result<(), String> {
+        let songs = self.dir.join("songs");
+        let e = self.songs.get(i).ok_or("No such song")?;
+        if !e.builtin.is_empty() || e.file.is_empty() {
+            return Err("Covers can only go on your own songs".into());
+        }
+        let old = e.cover.clone();
+        let mut name = String::new();
+        if let Some((ext, bytes)) = pic {
+            let ext = ext.to_lowercase();
+            if !crate::package::COVER_EXTENSIONS.contains(&ext.as_str()) {
+                return Err("A cover must be a PNG or JPEG picture".into());
+            }
+            name = format!("{}.cover.{ext}", e.id);
+            std::fs::write(songs.join(&name), bytes).map_err(|e| format!("Could not save the cover ({e})"))?;
+        }
+        if !old.is_empty() && old != name {
+            let _ = std::fs::remove_file(songs.join(&old));
+        }
+        self.songs[i].cover = name;
+        self.save();
+        Ok(())
     }
 
     /// Saves audio bytes as song `i`'s backing track.
@@ -321,6 +368,9 @@ impl Store {
             }
             if !e.backing.is_empty() {
                 let _ = std::fs::remove_file(self.dir.join("songs").join(e.backing));
+            }
+            if !e.cover.is_empty() {
+                let _ = std::fs::remove_file(self.dir.join("songs").join(e.cover));
             }
             self.save();
         }
@@ -440,7 +490,7 @@ mod tests {
         let d = temp("pkg");
         let mut s = Store::load_from(d.clone());
         let before = s.songs.len();
-        let pkg = crate::package::Package { title: "Groovy Duel".into(), midi, backing: Some(("mp3".into(), b"band".to_vec())), backing_offset: 0.835 };
+        let pkg = crate::package::Package { title: "Groovy Duel".into(), midi, backing: Some(("mp3".into(), b"band".to_vec())), backing_offset: 0.835, cover: Some(("jpg".into(), b"art".to_vec())) };
         let file = d.join("Groovy Duel.ob");
         std::fs::write(&file, pkg.write().unwrap()).unwrap();
         let i = s.add_song(&file).unwrap();
@@ -453,6 +503,8 @@ mod tests {
         // Exported, it reads back the same.
         let back = crate::package::Package::read(&s.export_package(i).unwrap()).unwrap();
         assert_eq!((back.title.as_str(), back.backing.unwrap().1, back.backing_offset), ("Groovy Duel", b"band".to_vec(), 0.835));
+        assert_eq!(std::fs::read(s.cover(i).unwrap()).unwrap(), b"art".to_vec());
+        assert!(back.cover.is_some());
         assert!(s.export_package(1).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }

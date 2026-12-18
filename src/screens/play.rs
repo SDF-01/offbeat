@@ -34,9 +34,31 @@ pub struct Play {
     shocks: Vec<(f32, f32, f32, C, bool)>,
     /// Where song time zero falls in this song's backing track, when it has one.
     backing: Option<f64>,
-    /// Set by the loader once the backing track has decoded or failed.
-    backing_ready: Arc<std::sync::Mutex<Option<Result<(), String>>>>,
+    /// Set by the loader once the backing track has decoded (with its beat cues) or failed.
+    backing_ready: Arc<std::sync::Mutex<Option<Result<Arc<crate::backing::Beats>, String>>>>,
     backing_loaded: bool,
+    /// Kicks, snaps and drops of the backing track, once it has been listened to.
+    beats: Option<Arc<crate::backing::Beats>>,
+    /// Track time the beat effects have reached.
+    beat_t: f64,
+    /// Seconds into the opening title card (cover art); `None` once the song is under way.
+    intro: Option<f32>,
+    has_cover: bool,
+    /// The pause menu is tucked away so the whole highway can be read.
+    menu_hidden: bool,
+}
+
+/// How long the opening title card shows before the count-in.
+const INTRO: f32 = 2.6;
+
+/// Decodes a cover picture into a square RGBA image of `ART` pixels a side, centre-cropped.
+fn load_cover(path: &std::path::Path) -> Option<Vec<u8>> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    let side = w.min(h);
+    let sq = image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
+    let n = crate::gfx::ART as u32;
+    Some(image::imageops::resize(&sq, n, n, image::imageops::FilterType::Triangle).into_raw())
 }
 
 /// Left edge, width and colour class of a key, for a keyboard `w` wide.
@@ -95,14 +117,19 @@ impl Play {
         fx.intensity = ctx.store.settings.fx;
         fx.opts = crate::fx::FxOpts::from_settings(&ctx.store.settings);
         let stored_misses = ctx.store.songs.get(opts.song).map(|e| e.bar_misses.clone()).unwrap_or_default();
+        let cover = ctx.store.cover(opts.song).and_then(|p| load_cover(&p));
+        let has_cover = cover.is_some();
+        if cover.is_some() {
+            ctx.cv.art = cover;
+        }
         ctx.audio.send(Cmd::AllOff);
-        let backing_ready: Arc<std::sync::Mutex<Option<Result<(), String>>>> = Default::default();
+        let backing_ready: Arc<std::sync::Mutex<Option<Result<Arc<crate::backing::Beats>, String>>>> = Default::default();
         let backing = ctx.store.backing(opts.song).map(|(path, offset)| {
             ctx.audio.send(Cmd::BackingVolume(ctx.store.settings.backing_volume));
             ctx.audio.load_backing(path, backing_ready.clone());
             offset
         });
-        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false }
+        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false, beats: None, beat_t: f64::MIN, intro: Some(0.0), has_cover, menu_hidden: false }
     }
 
     /// Keeps the backing track where the song is: same place, same tempo, stopped while the
@@ -111,7 +138,10 @@ impl Play {
         let Some(offset) = self.backing else { return };
         if !self.backing_loaded {
             match self.backing_ready.lock().unwrap().take() {
-                Some(Ok(())) => self.backing_loaded = true,
+                Some(Ok(beats)) => {
+                    self.backing_loaded = true;
+                    self.beats = Some(beats);
+                }
                 Some(Err(e)) => {
                     self.backing = None;
                     ctx.toast(e);
@@ -122,7 +152,52 @@ impl Play {
         }
         let s = &self.session;
         let running = ctx.store.settings.backing && !s.paused && !s.waiting && !s.finished && self.results_age.is_none();
-        ctx.audio.send(Cmd::BackingAt(offset + s.time, s.speed, running));
+        let now = offset + s.time;
+        ctx.audio.send(Cmd::BackingAt(now, s.speed, running));
+        // Effects in time with the music: what was heard since the last frame fires now.
+        let Some(beats) = self.beats.clone() else { return };
+        let (from, jumped) = (self.beat_t, now < self.beat_t || now - self.beat_t > 0.5);
+        self.beat_t = now;
+        if !running || jumped || !ctx.store.settings.beat_fx {
+            return;
+        }
+        let first = beats.cues.partition_point(|c| c.0 <= from);
+        let w = ctx.cv.w;
+        let hit_y = ctx.cv.h - (ctx.cv.h * 0.2).clamp(120.0, 200.0);
+        for &(_, cue, k) in beats.cues[first..].iter().take_while(|c| c.0 <= now) {
+            match cue {
+                crate::backing::Cue::Kick => self.fx.kick(k),
+                crate::backing::Cue::Snap => self.fx.snap(k),
+                crate::backing::Cue::Drop => self.fx.quake(w * 0.5, hit_y - 40.0, w, crate::theme::a()),
+            }
+        }
+    }
+
+    /// The opening title card: cover art (or the song's name on its own), fading into the count-in.
+    fn draw_intro(&self, ctx: &mut Ctx, t: f32, title: &str) {
+        let (w, h) = (ctx.cv.w, ctx.cv.h);
+        let fade_in = (t / 0.35).min(1.0);
+        let fade_out = ((INTRO - t) / 0.45).clamp(0.0, 1.0);
+        let a = fade_in.min(fade_out);
+        ctx.cv.rect(Rect::new(0.0, HUD_H, w, h - HUD_H), 0.0, [0.0, 0.0, 0.03, 0.82 * a]);
+        let side = (h - HUD_H - 170.0).min(w * 0.5).clamp(160.0, 420.0) * (0.94 + 0.06 * fade_in);
+        let (cx, cy) = (w * 0.5, HUD_H + 30.0 + side * 0.5);
+        let r = Rect::new(cx - side * 0.5, cy - side * 0.5, side, side);
+        ctx.cv.halo(r, 18.0, 60.0, alpha(crate::theme::a(), 0.35 * a));
+        if self.has_cover {
+            ctx.cv.image(r, 18.0, [1.0, 1.0, 1.0, a]);
+        } else {
+            ctx.cv.grad(r, 18.0, alpha(crate::theme::a(), a), alpha(crate::theme::b(), a));
+            ctx.cv.text("♪", cx, cy, ui::display(side * 0.4, alpha(WHITE, a), alpha(WHITE, a * 0.7)).center());
+        }
+        let name = crate::fit(&mut ctx.cv, title, 34.0, Font::Bold, w - 120.0);
+        ctx.cv.text(&name, cx, r.y + side + 44.0, ui::display(34.0, alpha(WHITE, a), alpha(crate::theme::a(), a)).center());
+        let hint = match self.session.mode {
+            Mode::Watch => "WATCH",
+            Mode::Practice => "PRACTICE",
+            Mode::Play => "PLAY",
+        };
+        ctx.cv.text(&format!("{hint}   ·   Enter to skip"), cx, r.y + side + 76.0, TextStyle::new(12.0, Font::Bold, alpha(DIM, a)).center());
     }
 
     fn silence(&self, ctx: &Ctx) {
@@ -130,6 +205,7 @@ impl Play {
     }
 
     fn restart(&mut self, ctx: &Ctx) {
+        self.intro = None;
         self.session.restart();
         self.session.paused = false;
         self.results_age = None;
@@ -258,7 +334,14 @@ impl Play {
         let mut clear_loop = ctx.inp.key(KeyCode::Backslash);
 
         // ---- Simulation ----
-        let evs = self.session.update(dt as f64);
+        if let Some(t) = self.intro.as_mut() {
+            *t += dt;
+            let skip = ctx.inp.key(KeyCode::Enter) || ctx.inp.key(KeyCode::NumpadEnter) || (ctx.inp.pressed && ctx.inp.mouse.1 > HUD_H);
+            if *t >= INTRO || skip || self.session.paused {
+                self.intro = None;
+            }
+        }
+        let evs = if self.intro.is_some() { Vec::new() } else { self.session.update(dt as f64) };
         self.handle(ctx, evs, hit_y);
         self.sync_backing(ctx);
         // Chords arc lightning between their keys.
@@ -288,7 +371,14 @@ impl Play {
             *age += dt;
         }
         ctx.fp.energy = 0.2 + 0.8 * (self.session.combo as f32 / 60.0).min(1.0);
+        if let (Some(b), Some(off), true) = (self.beats.as_ref(), self.backing, ctx.store.settings.beat_fx && ctx.store.settings.backing) {
+            ctx.fp.energy = ctx.fp.energy.max(0.15 + 0.85 * b.energy_at(off + self.session.time));
+        }
         ctx.fp.pulse = self.fx.pulse;
+        let fxk = ctx.store.settings.fx.min(1.2);
+        ctx.fp.flicker = self.fx.flicker * fxk;
+        ctx.fp.zoom = self.fx.zoom * fxk;
+        ctx.fp.tear = if ctx.store.settings.glitch { self.fx.tear * fxk } else { 0.0 };
 
         let s = &self.session;
         let song = s.song.clone();
@@ -896,43 +986,72 @@ impl Play {
             Hands::Right => "RIGHT HAND",
         };
         let loop_bars = self.session.loop_region.map(|(a, b)| (song.bar_of(a) + 1, song.bar_of(b - 0.01) + 1));
-        let mut status = format!("{mode_name}   ·   {hands_name}   ·   TEMPO {:.0}%", self.session.speed * 100.0);
+        let _ = mode_name;
+        let mut mode_i = match self.session.mode {
+            Mode::Watch => 0,
+            Mode::Practice => 1,
+            Mode::Play => 2,
+        };
+        if self.results_age.is_none() && ctx.ui.segmented(&mut ctx.cv, &ctx.inp, "hudmode", Rect::new(26.0, 64.0, 270.0, 28.0), &["Watch", "Practice", "Play"], &mut mode_i) {
+            self.session.set_mode([Mode::Watch, Mode::Practice, Mode::Play][mode_i]);
+            self.silence(ctx);
+        }
+        let mut status = format!("{hands_name}   ·   TEMPO {:.0}%", self.session.speed * 100.0);
         if let Some((a, b)) = loop_bars {
             status += &if a == b { format!("   ·   LOOPING BAR {a}") } else { format!("   ·   LOOPING BARS {a}–{b}") };
         }
-        ctx.cv.text(&status, 28.0, 80.0, TextStyle::new(11.5, Font::Bold, alpha(TEXT, 0.85)));
+        ctx.cv.text(&status, 314.0, 80.0, TextStyle::new(11.5, Font::Bold, alpha(TEXT, 0.85)));
         ctx.cv.text("Esc  menu      ← →  move a bar      ↑ ↓  tempo", w - 34.0, 80.0, TextStyle::new(11.0, Font::Regular, DIM).right());
 
         // ---- The menu: one place for everything, with buttons big enough to hit ----
-        if menu_open {
-            ctx.cv.rect(Rect::new(0.0, HUD_H, w, h - HUD_H), 0.0, [0.0, 0.0, 0.05, 0.55]);
-            let card_h = if self.backing.is_some() { 608.0 } else { 560.0 };
-            let card = Rect::new(w * 0.5 - 320.0, ((h - card_h) * 0.5 + 20.0).max(HUD_H + 6.0), 640.0, card_h);
-            ctx.ui.panel(&mut ctx.cv, card, 28.0);
-            ctx.cv.text("PAUSED", card.cx(), card.y + 44.0, ui::display(34.0, WHITE, crate::theme::a()).center());
-            let sub = crate::fit(&mut ctx.cv, &format!("{}   ·   bar {} of {}", song.title, (bar_now + 1).min(song.bars.len()), song.bars.len()), 12.5, Font::Regular, card.w - 80.0);
-            ctx.cv.text(&sub, card.cx(), card.y + 78.0, ui::label(12.5).center());
-
-            let by = card.y + 104.0;
-            let bw = (card.w - 72.0 - 24.0) / 3.0;
-            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mresume", Rect::new(card.x + 36.0, by, bw, 48.0), "Resume", Style::Primary) {
+        if !menu_open {
+            self.menu_hidden = false;
+        } else if ctx.inp.key(KeyCode::Tab) {
+            self.menu_hidden = !self.menu_hidden;
+        }
+        if menu_open && self.menu_hidden {
+            let pill = Rect::new(w * 0.5 - 170.0, HUD_H + 8.0, 340.0, 40.0);
+            ctx.ui.panel(&mut ctx.cv, pill, 20.0);
+            ctx.cv.text("PAUSED", pill.x + 20.0, pill.cy(), TextStyle::new(13.0, Font::Bold, WHITE));
+            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mshow", Rect::new(pill.x + 96.0, pill.y + 5.0, 110.0, 30.0), "Show menu", Style::Glass) {
+                self.menu_hidden = false;
+            }
+            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mres2", Rect::new(pill.x + 214.0, pill.y + 5.0, 110.0, 30.0), "Resume", Style::Primary) {
                 self.session.paused = false;
             }
-            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mrestart", Rect::new(card.x + 48.0 + bw, by, bw, 48.0), "Restart", Style::Glass) {
+        }
+        if menu_open && !self.menu_hidden {
+            // A slim panel at the side, with no dimming, so the paused notes stay readable.
+            let rows: f32 = if self.backing.is_some() { 8.0 } else { 7.0 };
+            let card_h = 112.0 + rows * 40.0 + 30.0;
+            let cw_card = 430.0_f32.min(w * 0.42);
+            let card = Rect::new(w - cw_card - 16.0, HUD_H + 8.0, cw_card, card_h.min(h - HUD_H - 16.0));
+            ctx.ui.panel(&mut ctx.cv, card, 20.0);
+            ctx.cv.text("PAUSED", card.x + 22.0, card.y + 30.0, ui::display(20.0, WHITE, crate::theme::a()));
+            ctx.cv.text(&format!("bar {} of {}", (bar_now + 1).min(song.bars.len()), song.bars.len()), card.x + 120.0, card.y + 30.0, ui::label(11.5));
+            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mhide", Rect::new(card.x + card.w - 22.0 - 100.0, card.y + 14.0, 100.0, 28.0), "Hide  ·  Tab", Style::Glass) {
+                self.menu_hidden = true;
+            }
+
+            let by = card.y + 52.0;
+            let bw = (card.w - 44.0 - 16.0) / 3.0;
+            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mresume", Rect::new(card.x + 22.0, by, bw, 38.0), "Resume", Style::Primary) {
+                self.session.paused = false;
+            }
+            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mrestart", Rect::new(card.x + 30.0 + bw, by, bw, 38.0), "Restart", Style::Glass) {
                 self.restart(ctx);
             }
-            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mquit", Rect::new(card.x + 60.0 + bw * 2.0, by, bw, 48.0), "Song select", Style::Glass) {
+            if ctx.ui.button(&mut ctx.cv, &ctx.inp, "mquit", Rect::new(card.x + 38.0 + bw * 2.0, by, bw, 38.0), "Songs", Style::Glass) {
                 self.silence(ctx);
                 nav = Nav::Library;
             }
 
-            let (lx, cx0, cw) = (card.x + 40.0, card.x + 210.0, card.w - 250.0);
-            let mut y = card.y + 176.0;
-            let mut line = |ctx: &mut Ctx, y: &mut f32, title: &str, hint: &str| -> Rect {
-                ctx.cv.text(title, lx, *y + 11.0, TextStyle::new(14.0, Font::Bold, TEXT));
-                ctx.cv.text(hint, lx, *y + 28.0, TextStyle::new(10.5, Font::Regular, DIM));
-                let r = Rect::new(cx0, *y + 2.0, cw, 34.0);
-                *y += 48.0;
+            let (lx, cx0, cw) = (card.x + 22.0, card.x + 122.0, card.w - 144.0);
+            let mut y = card.y + 104.0;
+            let mut line = |ctx: &mut Ctx, y: &mut f32, title: &str, _hint: &str| -> Rect {
+                ctx.cv.text(title, lx, *y + 17.0, TextStyle::new(12.5, Font::Bold, TEXT));
+                let r = Rect::new(cx0, *y + 2.0, cw, 30.0);
+                *y += 40.0;
                 r
             };
 
@@ -942,8 +1061,9 @@ impl Play {
                 Mode::Practice => 1,
                 Mode::Watch => 2,
             };
-            if ctx.ui.segmented(&mut ctx.cv, &ctx.inp, "mode", r, &["Play", "Practice", "Watch"], &mut mode_i) {
-                self.session.set_mode([Mode::Play, Mode::Practice, Mode::Watch][mode_i]);
+            mode_i = 2 - mode_i;
+            if ctx.ui.segmented(&mut ctx.cv, &ctx.inp, "mode", r, &["Watch", "Practice", "Play"], &mut mode_i) {
+                self.session.set_mode([Mode::Watch, Mode::Practice, Mode::Play][mode_i]);
                 self.silence(ctx);
             }
             let r = line(ctx, &mut y, "Hands", "The game plays the other");
@@ -1026,7 +1146,7 @@ impl Play {
                     self.unsaved = true;
                 }
             }
-            ctx.cv.text("Esc or Space  resume      R  restart      Backspace  song select", card.cx(), card.y + card.h - 22.0, ui::label(11.5).center());
+            ctx.cv.text("Esc  resume    Tab  hide    R  restart    Backspace  songs", card.cx(), card.y + card.h - 16.0, ui::label(10.5).center());
         }
         if self.unsaved && !ctx.inp.down {
             ctx.store.save();
@@ -1050,9 +1170,18 @@ impl Play {
         }
 
         // ---- UI: overlays ----
-        if menu_open {
-        } else if self.session.time < 0.0 && self.session.time > -LEAD_IN && self.session.mode != Mode::Watch {
-            ctx.cv.text("GET READY", w * 0.5, top_y + 60.0, ui::display(30.0, alpha(WHITE, 0.9), alpha(crate::theme::b(), 0.9)).center());
+        if let Some(t) = self.intro {
+            self.draw_intro(ctx, t, &song.title);
+        } else if menu_open {
+        } else if self.session.time < 0.0 && self.session.time > -LEAD_IN {
+            // Count-in: 3, 2, 1, each number landing big and shrinking away.
+            let left = -self.session.time / LEAD_IN * 3.0;
+            let n = left.ceil().clamp(1.0, 3.0);
+            let f = (n - left) as f32; // 0 as the number lands, 1 as it leaves
+            let size = 120.0 * (1.25 - 0.35 * f);
+            let cy = top_y + (hit_y - top_y) * 0.42;
+            let col = alpha(WHITE, (1.0 - f * f).max(0.0));
+            ctx.cv.text(&format!("{}", n as i32), w * 0.5, cy, ui::display(size, col, alpha(crate::theme::a(), 1.0 - f * f)).center());
         }
         if let Some(age) = self.results_age {
             if let Some(n) = self.results(ctx, age) {
