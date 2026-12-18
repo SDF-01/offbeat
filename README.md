@@ -91,7 +91,7 @@ Each one is graded by level, so there is always a next step.
 
 A song can carry a recording of the other instruments. Press **Esc** while playing and switch **Backing track** on or off, with its own volume. It keeps time with you: slow the tempo and the band slows down without changing key, pause and it stops, skip or loop and it follows. Add one to your own song with **+ Backing track** in the song list, and share the pair as one file with **Save as .ob**.
 
-With a backing track playing, **beat effects** follow the music: the highway jolts on kicks, the picture flickers on snares, and drops set off a quake. Turn them off in Options.
+With a backing track playing, **beat effects** follow the music: the highway jolts on kicks, the picture flickers on snares, and drops set off a quake. The keyboard never moves. **Song worlds** give every section of a song (each eight bars, and each drop) its own backdrop, colours and camera move. A new world opens out of the centre. Both can be turned off in Options.
 
 An `.ob` file is a zip holding `song.json` (`format: "offbeat-song"`, `version`, `title`, `midi`, `backing`, `backing_offset` in seconds, `cover`), the piano part as `piano.mid`, the backing track as MP3, WAV or M4A, and optional cover art (PNG or JPEG) shown before the song starts.
 

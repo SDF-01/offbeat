@@ -6,6 +6,12 @@
 
 Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**.
 
+## New in 0.4.0
+
+- **Song worlds:** every song is cut into sections, every eight bars and at each drop. Each section gets its own world: a backdrop, colours and a slow camera turn. A new world opens out of the centre of the screen. Five new backdrops join the old ones: a hexagon tunnel, a kaleidoscope, a city skyline, orbiting moons and glowing tide lines. Switch them off under Options, Song worlds.
+- **More beat chaos:** kicks flare light rays and pump the backdrop. Outlined shapes tumble through it, and screentone dots swell in the corners. Snares swap its colours for a blink. Drops swing the camera, send rings and a speed burst out of the centre, sweep warning stripes past and slam a word in kanji across the screen. The kanji can be switched off with the existing Japanese text switch.
+- **The piano holds still:** shakes, zooms, tilts and tears no longer move the keyboard, so you can always read it.
+
 ## New in 0.3.0
 
 - **Beat effects:** with a backing track playing, the highway jolts and punches in on kicks, the picture flickers on snares and claps (never more than about three times a second), and big drops set off a quake. Switch them off under Options, Beat effects.

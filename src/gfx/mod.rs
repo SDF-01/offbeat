@@ -403,6 +403,10 @@ struct Globals {
     scale: f32,
     pad: f32,
     pal: [[f32; 4]; 4],
+    /// The world being wiped away (its lights; `.a` of the first holds its backdrop).
+    prev: [[f32; 4]; 4],
+    /// Wipe 0..1, kick 0..1, camera turn (radians), camera zoom.
+    world: [f32; 4],
 }
 
 fn attach(view: &wgpu::TextureView) -> [Option<wgpu::RenderPassColorAttachment<'_>>; 1] {
@@ -432,6 +436,33 @@ pub struct FrameParams {
     pub zoom: f32,
     /// 0..1 horizontal tearing of the picture.
     pub tear: f32,
+    /// Tilt of the whole picture in radians (camera roll on drops).
+    pub roll: f32,
+    /// From this height down (0..1 of the screen) the picture never zooms, turns or tears:
+    /// the piano stays put. 0 = off.
+    pub steady: f32,
+    /// The song's world for this moment, when worlds are on.
+    pub world: Option<World>,
+}
+
+/// What the backdrop shows: a song section's world, and the one it is replacing.
+#[derive(Clone, Copy, Default)]
+pub struct World {
+    pub scene: u32,
+    pub pal: [u32; 4],
+    pub prev_scene: u32,
+    pub prev_pal: [u32; 4],
+    /// 0 just changed .. 1 the new world fills the screen.
+    pub wipe: f32,
+    /// 0..1 decaying beat kick, for decorations.
+    pub kick: f32,
+    /// Backdrop camera: turn in radians and zoom (1 = none).
+    pub angle: f32,
+    pub zoom: f32,
+    /// 0..1 snare flash, for the backdrop's colour inversions.
+    pub snap: f32,
+    /// Seconds since the last drop (large when there was none).
+    pub drop_age: f32,
 }
 
 struct Targets {
@@ -477,10 +508,10 @@ fn inst_buffer(device: &wgpu::Device, quads: usize) -> wgpu::Buffer {
     })
 }
 
-fn uniform_buffer(device: &wgpu::Device, data: &[f32; 8]) -> wgpu::Buffer {
+fn uniform_buffer(device: &wgpu::Device, data: &[f32; 12]) -> wgpu::Buffer {
     let buf = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("uniform"),
-        size: 32,
+        size: 48,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: true,
     });
@@ -666,7 +697,7 @@ impl Gfx {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            composite_buf: uniform_buffer(&device, &[0.0; 8]),
+            composite_buf: uniform_buffer(&device, &[0.0; 12]),
             inst: [inst_buffer(&device, 8192), inst_buffer(&device, 8192)],
             inst_cap: [8192, 8192],
             surface,
@@ -728,7 +759,7 @@ impl Gfx {
                 let (dw, dh) = ((sw / 2).max(1), (sh / 2).max(1));
                 let dst = self.target(dw, dh);
                 let mode = if l == 0 && threshold.is_some() { 1.0 } else { 0.0 };
-                let u = uniform_buffer(&self.device, &[1.0 / sw as f32, 1.0 / sh as f32, mode, threshold.unwrap_or(0.0), 0.0, 0.0, 0.0, 0.0]);
+                let u = uniform_buffer(&self.device, &[1.0 / sw as f32, 1.0 / sh as f32, mode, threshold.unwrap_or(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
                 passes.push((dst.clone(), bind_4(&self.device, &self.post_layout, &u, &src, &src, &self.sampler)));
                 sizes.push((dw, dh));
                 src = dst;
@@ -738,7 +769,7 @@ impl Gfx {
             for l in (0..levels - 1).rev() {
                 let (dw, dh) = sizes[l as usize];
                 let dst = self.target(dw, dh);
-                let u = uniform_buffer(&self.device, &[1.0 / sw as f32, 1.0 / sh as f32, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+                let u = uniform_buffer(&self.device, &[1.0 / sw as f32, 1.0 / sh as f32, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
                 passes.push((dst.clone(), bind_4(&self.device, &self.post_layout, &u, &src, &src, &self.sampler)));
                 src = dst;
                 sw = dw;
@@ -798,11 +829,16 @@ impl Gfx {
             );
         }
         let (w, h) = (self.config.width as f32, self.config.height as f32);
-        let globals = Globals { screen: [w, h], time: fp.time, energy: fp.energy, pulse: fp.pulse, mood: fp.horizon, scale: cv.scale, pad: fp.progress, pal: crate::theme::cur().bg.map(hex) };
-        let mut globals = globals;
-        globals.pal[0][3] = crate::theme::cur().scene as f32;
+        let th = crate::theme::cur();
+        let wd = fp.world.unwrap_or(World { scene: th.scene, pal: th.bg, prev_scene: th.scene, prev_pal: th.bg, wipe: 1.0, kick: 0.0, angle: 0.0, zoom: 1.0, snap: 0.0, drop_age: 99.0 });
+        let mut globals = Globals { screen: [w, h], time: fp.time, energy: fp.energy, pulse: fp.pulse, mood: fp.horizon, scale: cv.scale, pad: fp.progress, pal: wd.pal.map(hex), prev: wd.prev_pal.map(hex), world: [wd.wipe, wd.kick, wd.angle, wd.zoom] };
+        globals.pal[0][3] = wd.scene as f32;
+        globals.prev[0][3] = wd.prev_scene as f32;
+        globals.prev[1][3] = wd.snap;
+        globals.prev[2][3] = wd.drop_age;
+        globals.prev[3][3] = if fp.world.is_some() { 1.0 } else { 0.0 };
         self.queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&globals));
-        self.queue.write_buffer(&self.composite_buf, 0, bytemuck::cast_slice(&[1.0 / w, 1.0 / h, 3.0, fp.bloom, fp.pulse, fp.flicker, fp.zoom, fp.tear]));
+        self.queue.write_buffer(&self.composite_buf, 0, bytemuck::cast_slice(&[1.0 / w, 1.0 / h, 3.0, fp.bloom, fp.pulse, fp.flicker, fp.zoom, fp.tear, fp.roll, fp.steady, 0.0, 0.0]));
         let (nw, nu) = (cv.world.len() as u32, cv.ui.len() as u32);
         let world = std::mem::take(&mut cv.world);
         let ui = std::mem::take(&mut cv.ui);

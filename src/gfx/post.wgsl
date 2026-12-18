@@ -8,6 +8,10 @@ struct P {
     b: f32,
     c: f32,
     d: f32,
+    e: f32,           // composite: camera roll (radians)
+    f: f32,           // composite: below this height the picture holds still (0 = off)
+    g: f32,
+    h: f32,
 };
 
 @group(0) @binding(0) var<uniform> U: P;
@@ -62,14 +66,25 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
     // Composite.
     // Beat effects: zoom punch toward the centre and torn rows on big hits.
     var suv = vec2<f32>(0.5) + (uv - vec2<f32>(0.5)) * (1.0 - U.c * 0.035);
+    if (abs(U.e) > 0.0001) {
+        // Camera roll: turn the picture about its centre, zoomed just enough to hide the corners.
+        let asp = U.texel.y / U.texel.x;
+        let d0 = (suv - vec2<f32>(0.5)) * vec2<f32>(asp, 1.0) / (1.0 + abs(U.e) * (asp + 1.0) * 0.5);
+        let d1 = vec2<f32>(d0.x * cos(U.e) - d0.y * sin(U.e), d0.x * sin(U.e) + d0.y * cos(U.e));
+        suv = vec2<f32>(0.5) + d1 / vec2<f32>(asp, 1.0);
+    }
     if (U.d > 0.01) {
         let row = floor(uv.y * 48.0);
         let seed = floor(U.d * 23.0);
         let on = step(0.72, hash(vec2<f32>(row, seed)));
         suv.x = suv.x + (hash(vec2<f32>(row * 1.7, seed + 3.0)) - 0.5) * 0.05 * U.d * on;
     }
+    if (U.f > 0.0) {
+        // The piano holds still: no zoom, roll or tearing over the keys.
+        suv = mix(suv, uv, smoothstep(U.f - 0.006, U.f, uv.y));
+    }
     let dir = suv - vec2<f32>(0.5);
-    let split = dir * (U.a + U.d * 1.5) * 0.012;
+    let split = dir * (U.a + U.d * 1.5) * 0.012 * select(1.0, 1.0 - smoothstep(U.f - 0.006, U.f, uv.y), U.f > 0.0);
     var scene = vec3<f32>(s(suv + split).r, s(suv).g, s(suv - split).b);
     let bloom = textureSampleLevel(tb, samp, suv, 0.0).rgb;
     var col = scene + bloom * U.k;
