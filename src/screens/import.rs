@@ -151,9 +151,19 @@ impl Import {
         ctx.cv.rect(Rect::new(x, p.y + p.h - 78.0, iw, 1.0), 0.0, alpha(WHITE, 0.08));
         ctx.cv.text("Already have the audio?", x, p.y + p.h - 40.0, TextStyle::new(14.0, Font::Bold, TEXT));
         if ctx.ui.button(&mut ctx.cv, &ctx.inp, "ifile", Rect::new(x + 200.0, p.y + p.h - 60.0, 220.0, 40.0), "Choose an audio file", Style::Glass) && !busy {
-            if let Some(path) = rfd::FileDialog::new().set_title("Choose a piano recording").add_filter("Audio", &["m4a", "mp3", "wav", "mp4"]).pick_file() {
+            let picked = rfd::FileDialog::new()
+                .set_title("Choose a piano recording or a song")
+                .add_filter("Audio and songs", &["m4a", "mp3", "wav", "mp4", "ob", "mid", "midi", "musicxml", "mxl", "xml"])
+                .add_filter("Audio", &["m4a", "mp3", "wav", "mp4"])
+                .add_filter("Offbeat song packages", &["ob"])
+                .pick_file();
+            if let Some(path) = picked {
                 self.error = None;
-                self.job = Some(Job::start(APP_NAME, Source::File(path), self.style == 1));
+                if let Some(n) = install_song(ctx, &path) {
+                    nav = n;
+                } else {
+                    self.job = Some(Job::start(APP_NAME, Source::File(path), self.style == 1));
+                }
             }
         }
         // ---- Sheet music ----
@@ -167,9 +177,19 @@ impl Import {
         ctx.cv.text(&note, x, sp.y + 76.0, ui::label(12.5));
         let label = if have_reader { "Choose sheet music" } else { "Get Audiveris and choose" };
         if ctx.ui.button(&mut ctx.cv, &ctx.inp, "isheet", Rect::new(sp.x + sp.w - 34.0 - 240.0, sp.cy() - 22.0, 240.0, 44.0), label, Style::Glass) && !busy {
-            if let Some(path) = rfd::FileDialog::new().set_title("Choose sheet music").add_filter("Sheet music", &["pdf", "png", "jpg", "jpeg", "tif", "tiff"]).pick_file() {
+            let picked = rfd::FileDialog::new()
+                .set_title("Choose sheet music or a song")
+                .add_filter("Sheet music and songs", &["pdf", "png", "jpg", "jpeg", "tif", "tiff", "ob", "mid", "midi", "musicxml", "mxl", "xml"])
+                .add_filter("Sheet music", &["pdf", "png", "jpg", "jpeg", "tif", "tiff"])
+                .add_filter("Offbeat song packages", &["ob"])
+                .pick_file();
+            if let Some(path) = picked {
                 self.error = None;
-                self.job = Some(Job::start(APP_NAME, Source::Sheet(path), true));
+                if let Some(n) = install_song(ctx, &path) {
+                    nav = n;
+                } else {
+                    self.job = Some(Job::start(APP_NAME, Source::Sheet(path), true));
+                }
             }
         }
         if ctx.inp.key(KeyCode::Escape) && !busy {
@@ -182,5 +202,25 @@ impl Import {
             return Nav::None;
         }
         nav
+    }
+}
+
+/// A ready-made song (an .ob package, MIDI or MusicXML) picked here needs no reading:
+/// it goes straight into the library, which then opens on it.
+fn install_song(ctx: &mut Ctx, path: &std::path::Path) -> Option<Nav> {
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    if !["ob", "mid", "midi", "musicxml", "mxl", "xml"].contains(&ext.as_str()) {
+        return None;
+    }
+    match ctx.store.add_song(path) {
+        Ok(i) => {
+            ctx.toast(format!("Added \"{}\"", ctx.store.songs[i].title));
+            crate::screens::library::remember(i);
+            Some(Nav::Library)
+        }
+        Err(e) => {
+            ctx.toast(e);
+            Some(Nav::None)
+        }
     }
 }
