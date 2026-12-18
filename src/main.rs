@@ -10,6 +10,7 @@ mod game;
 mod gfx;
 mod import;
 mod mcp;
+mod package;
 mod midi_in;
 mod musicxml;
 mod screens;
@@ -465,6 +466,19 @@ impl ApplicationHandler for App {
             // Developer aid: `--menu` opens the song with its menu showing.
             if let (true, Screen::Play(p)) = (args.iter().any(|a| a == "--menu"), &mut running.screen) {
                 p.session.paused = true;
+            }
+        }
+        // Opening a song file with Offbeat (double-clicking a `.ob`, say) adds it and shows it.
+        if let Some(path) = args.get(1).map(std::path::PathBuf::from).filter(|p| p.is_file()) {
+            match running.ctx.store.add_song(&path) {
+                Ok(i) => {
+                    let title = running.ctx.store.songs[i].title.clone();
+                    running.ctx.toast(format!("Added \"{title}\""));
+                    let mut l = Library::new(None);
+                    l.select(i);
+                    running.screen = Screen::Library(l);
+                }
+                Err(e) => running.ctx.toast(e),
             }
         }
         // Developer aid: `--screen songs|options [tab]` opens on that screen.

@@ -164,9 +164,12 @@ impl Store {
         Song::from_midi_bytes(&e.title, &bytes)
     }
 
-    /// Imports a MIDI or MusicXML file into the library and returns its index.
+    /// Imports a MIDI, MusicXML or Offbeat package (`.ob`) file into the library and returns its index.
     pub fn add_song(&mut self, path: &Path) -> Result<usize, String> {
         let mut bytes = std::fs::read(path).map_err(|e| format!("Could not read that file ({e})"))?;
+        if crate::package::is_package(path) {
+            return self.add_package(&bytes);
+        }
         if crate::musicxml::is_score_file(path) {
             bytes = crate::musicxml::to_midi(&[crate::musicxml::unpack(&bytes)?])?;
         }
@@ -228,6 +231,44 @@ impl Store {
             let _ = std::fs::remove_file(&side);
         }
         added
+    }
+
+    /// Installs a song package: its piano part, and its backing track when it has one. A song
+    /// of the user's with the same title is updated in place.
+    pub fn add_package(&mut self, bytes: &[u8]) -> Result<usize, String> {
+        let pkg = crate::package::Package::read(bytes)?;
+        let i = self.add_bytes(&pkg.title, &pkg.midi, true)?;
+        match &pkg.backing {
+            Some((ext, audio)) => self.set_backing_bytes(i, ext, audio, pkg.backing_offset)?,
+            None => self.set_backing(i, None, 0.0)?,
+        }
+        Ok(i)
+    }
+
+    /// Song `i` as a package, for sharing.
+    pub fn export_package(&self, i: usize) -> Result<Vec<u8>, String> {
+        let e = self.songs.get(i).ok_or("No such song")?;
+        if !e.builtin.is_empty() || e.file.is_empty() {
+            return Err("Only your own songs can be saved as a package".into());
+        }
+        let midi = std::fs::read(self.dir.join("songs").join(&e.file)).map_err(|e| format!("Could not open the song file ({e})"))?;
+        let backing = match self.backing(i) {
+            Some((p, _)) => {
+                let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("mp3").to_lowercase();
+                Some((ext, std::fs::read(&p).map_err(|e| format!("Could not open the backing track ({e})"))?))
+            }
+            None => None,
+        };
+        crate::package::Package { title: e.title.clone(), midi, backing, backing_offset: e.backing_offset }.write()
+    }
+
+    /// Saves audio bytes as song `i`'s backing track.
+    pub fn set_backing_bytes(&mut self, i: usize, ext: &str, audio: &[u8], offset: f64) -> Result<(), String> {
+        let tmp = self.dir.join("songs").join(format!("incoming.{ext}"));
+        std::fs::write(&tmp, audio).map_err(|e| format!("Could not save the backing track ({e})"))?;
+        let r = self.set_backing(i, Some(&tmp), offset);
+        let _ = std::fs::remove_file(&tmp);
+        r
     }
 
     /// The backing track of song `i` and where song time zero falls in it.
@@ -389,6 +430,30 @@ mod tests {
         assert!(s.set_backing(i, Some(&d.join("state.json")), 0.0).is_err());
         s.remove_song(i);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn packages_install_export_and_reinstall_in_place() {
+        use crate::arrange::{to_midi, ArrNote, Arrangement};
+        let midi = to_midi(&Arrangement { bpm: 120.0, notes: vec![ArrNote { start: 0.0, dur: 1.0, pitch: 60, vel: 80, right: true }, ArrNote { start: 1.0, dur: 1.0, pitch: 48, vel: 80, right: false }], chords: Vec::new() });
+        let d = temp("pkg");
+        let mut s = Store::load_from(d.clone());
+        let before = s.songs.len();
+        let pkg = crate::package::Package { title: "Groovy Duel".into(), midi, backing: Some(("mp3".into(), b"band".to_vec())), backing_offset: 0.835 };
+        let file = d.join("Groovy Duel.ob");
+        std::fs::write(&file, pkg.write().unwrap()).unwrap();
+        let i = s.add_song(&file).unwrap();
+        assert_eq!((s.songs[i].title.as_str(), s.songs[i].note_count), ("Groovy Duel", 2));
+        let (bp, off) = s.backing(i).unwrap();
+        assert_eq!((std::fs::read(&bp).unwrap(), off), (b"band".to_vec(), 0.835));
+        // Installing it again updates the song rather than adding a copy.
+        assert_eq!(s.add_song(&file).unwrap(), i);
+        assert_eq!(s.songs.len(), before + 1);
+        // Exported, it reads back the same.
+        let back = crate::package::Package::read(&s.export_package(i).unwrap()).unwrap();
+        assert_eq!((back.title.as_str(), back.backing.unwrap().1, back.backing_offset), ("Groovy Duel", b"band".to_vec(), 0.835));
+        assert!(s.export_package(1).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 

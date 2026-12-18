@@ -108,7 +108,8 @@ impl Library {
     fn add_dialog(&mut self, ctx: &mut Ctx) -> Option<Nav> {
         let picked = rfd::FileDialog::new()
             .set_title("Add songs or sheet music")
-            .add_filter("Songs and sheet music", &["mid", "midi", "musicxml", "mxl", "xml", "pdf", "png", "jpg", "jpeg", "tif", "tiff"])
+            .add_filter("Songs and sheet music", &["ob", "mid", "midi", "musicxml", "mxl", "xml", "pdf", "png", "jpg", "jpeg", "tif", "tiff"])
+            .add_filter("Offbeat song packages", &["ob"])
             .add_filter("Sheet music (PDF or picture)", &["pdf", "png", "jpg", "jpeg", "tif", "tiff"])
             .add_filter("MIDI and MusicXML", &["mid", "midi", "musicxml", "mxl", "xml"])
             .pick_files();
@@ -448,6 +449,16 @@ impl Library {
                 if let Some(path) = picked {
                     match ctx.store.set_backing(song, Some(&path), 0.0) {
                         Ok(()) => ctx.toast("Backing track added. Switch it on or off in the pause menu".to_string()),
+                        Err(err) => ctx.toast(err),
+                    }
+                }
+            }
+            if !self.confirm_remove && ctx.ui.button(&mut ctx.cv, &ctx.inp, "pkg", Rect::new(202.0, ry, 130.0, 32.0), "Save as .ob", Style::Glass) {
+                let name: String = e.title.chars().map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
+                let picked = rfd::FileDialog::new().set_title("Save as an Offbeat song package").add_filter("Offbeat song package", &["ob"]).set_file_name(format!("{name}.ob")).save_file();
+                if let Some(path) = picked {
+                    match ctx.store.export_package(song).and_then(|b| std::fs::write(&path, b).map_err(|e| format!("Could not save the package ({e})"))) {
+                        Ok(()) => ctx.toast(format!("Saved \"{}\"", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
                         Err(err) => ctx.toast(err),
                     }
                 }
