@@ -608,12 +608,16 @@ impl Play {
         cv.grad(Rect::new(-20.0, 0.0, w + 40.0, hit_y), 0.0, [0.0, 0.0, 0.02, 0.06], [0.0, 0.0, 0.03, 0.40]);
         // The highway: by default an angled 3D track that narrows toward a vanishing point.
         let persp = !ctx.store.settings.flat_highway;
-        let (vx, vy) = (w * 0.5, top_y - (hit_y - top_y) * 0.9);
-        let kd = 0.37 / ctx.store.settings.note_speed;
+        // Tilt 0 is a gentle slope; 1 leans the highway far back, so lanes rush together into
+        // the distance and the notes come at the keys from a steep 3D angle.
+        let tilt = ctx.store.settings.highway_tilt.clamp(0.0, 1.0);
+        let (vx, vy) = (w * 0.5, top_y - (hit_y - top_y) * (0.9 - 0.7 * tilt));
+        let kd = (0.37 + 0.45 * tilt) / ctx.store.settings.note_speed;
         let sc = |t: f64| if persp { 1.0 / (1.0 + kd * ((t - time) as f32).max(0.0)) } else { 1.0 };
         let y_of = |t: f64| if persp { vy + (hit_y - vy) * sc(t) } else { hit_y - ((t - time) as f32) * pps };
         let x_of = |x: f32, t: f64| vx + (x - vx) * sc(t);
-        let horizon = if persp { time + (1.2 / kd) as f64 } else { time + ((hit_y - top_y + 60.0) / pps) as f64 };
+        let sc_top = ((top_y - vy) / (hit_y - vy)).max(0.05);
+        let horizon = if persp { time + ((1.0 / sc_top - 1.0) * 1.08 / kd) as f64 } else { time + ((hit_y - top_y + 60.0) / pps) as f64 };
         let y_far = y_of(horizon);
         // The pulse of the music: 1 on each beat, falling away until the next.
         let bar_a = song.bars[bar_now.min(song.bars.len() - 1)];

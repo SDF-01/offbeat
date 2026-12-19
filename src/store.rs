@@ -51,11 +51,13 @@ pub struct Settings {
     pub beat_fx: bool,
     /// Each part of a song gets its own backdrop, colours and camera move.
     pub worlds: bool,
+    /// How far the 3D highway leans back: 0 gentle, 1 steep.
+    pub highway_tilt: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { midi_device: None, volume: 0.8, echo: true, latency_ms: 0.0, note_speed: 1.0, fx: 1.0, note_names: true, theme: 0, bloom: 1.0, shake: true, bolts: true, slashes: true, fever: true, kana: true, grid: true, glitch: true, combo_ghost: true, combo_banners: true, hit_style: 0, note_style: 0, fingers: true, flat_highway: false, voice: "Concert Grand".into(), reverb: 0.35, backing: true, backing_volume: 0.7, beat_fx: true, worlds: true }
+        Self { midi_device: None, volume: 0.8, echo: true, latency_ms: 0.0, note_speed: 1.0, fx: 1.0, note_names: true, theme: 0, bloom: 1.0, shake: true, bolts: true, slashes: true, fever: true, kana: true, grid: true, glitch: true, combo_ghost: true, combo_banners: true, hit_style: 0, note_style: 0, fingers: true, flat_highway: false, voice: "Concert Grand".into(), reverb: 0.35, backing: true, backing_volume: 0.7, beat_fx: true, worlds: true, highway_tilt: 0.75 }
     }
 }
 
