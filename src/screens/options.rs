@@ -360,6 +360,8 @@ impl Options {
             s.flat_highway = hw == 1;
             self.dirty = true;
         }
+        let shown = format!("{:.0}°", 30.0 + 40.0 * s.highway_tilt);
+        self.slider(ctx, rows, "otilt", "Highway angle", "How far the 3D track leans back: steeper rushes the notes in from the distance", &mut s.highway_tilt, 0.0, 1.0, shown);
         let shown = format!("{:.0}%", s.note_speed * 100.0);
         self.slider(ctx, rows, "ospeed", "Note fall speed", "Faster spreads the notes out; the music stays the same", &mut s.note_speed, 0.5, 2.0, shown);
         let shown = format!("{:.0}%", s.bloom * 100.0);

@@ -108,6 +108,30 @@ impl Ctx {
         v
     }
 
+    /// The piano sound a song plays with: its own choice when it has one that still exists,
+    /// otherwise the one in Options.
+    pub fn song_sound(&self, song: usize) -> String {
+        let own = self.store.songs.get(song).map(|e| e.voice.clone()).unwrap_or_default();
+        if !own.is_empty() && self.sounds().contains(&own) {
+            own
+        } else {
+            self.store.settings.voice.clone()
+        }
+    }
+
+    /// Steps one song's piano sound and plays it from now on.
+    pub fn step_song_sound(&mut self, song: usize, by: i32) {
+        let all = self.sounds();
+        let cur = self.song_sound(song);
+        let at = all.iter().position(|n| *n == cur).unwrap_or(0) as i32;
+        let next = all[(at + by).rem_euclid(all.len() as i32) as usize].clone();
+        if let Some(e) = self.store.songs.get_mut(song) {
+            e.voice = if next == self.store.settings.voice { String::new() } else { next.clone() };
+            self.store.save();
+        }
+        self.audio.set_voice(&next, &banks_dir());
+    }
+
     /// Steps the piano sound forward or back through `sounds()` and saves the choice.
     pub fn step_sound(&mut self, by: i32) {
         let all = self.sounds();
@@ -294,6 +318,8 @@ impl Running {
 
         if !matches!(nav, Nav::None | Nav::Quit) {
             self.ctx.audio.send(Cmd::Backing(None));
+            // A song may have played with its own piano sound; go back to the usual one.
+            self.ctx.apply_sound();
         }
         if !matches!(nav, Nav::None | Nav::Start(_) | Nav::Quit) {
             self.ctx.audio.send(Cmd::AllOff);

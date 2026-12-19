@@ -169,6 +169,11 @@ impl Play {
             ctx.cv.art = cover;
         }
         ctx.audio.send(Cmd::AllOff);
+        // Each song can keep its own piano sound.
+        let sound = ctx.song_sound(opts.song);
+        if sound != ctx.store.settings.voice {
+            ctx.audio.set_voice(&sound, &crate::banks_dir());
+        }
         let backing_ready: Arc<std::sync::Mutex<Option<Result<Arc<crate::backing::Beats>, String>>>> = Default::default();
         let backing = ctx.store.backing(opts.song).map(|(path, offset)| {
             ctx.audio.send(Cmd::BackingVolume(ctx.store.settings.backing_volume));
@@ -603,12 +608,16 @@ impl Play {
         cv.grad(Rect::new(-20.0, 0.0, w + 40.0, hit_y), 0.0, [0.0, 0.0, 0.02, 0.06], [0.0, 0.0, 0.03, 0.40]);
         // The highway: by default an angled 3D track that narrows toward a vanishing point.
         let persp = !ctx.store.settings.flat_highway;
-        let (vx, vy) = (w * 0.5, top_y - (hit_y - top_y) * 0.9);
-        let kd = 0.37 / ctx.store.settings.note_speed;
+        // Tilt 0 is a gentle slope; 1 leans the highway far back, so lanes rush together into
+        // the distance and the notes come at the keys from a steep 3D angle.
+        let tilt = ctx.store.settings.highway_tilt.clamp(0.0, 1.0);
+        let (vx, vy) = (w * 0.5, top_y - (hit_y - top_y) * (0.9 - 0.7 * tilt));
+        let kd = (0.37 + 0.45 * tilt) / ctx.store.settings.note_speed;
         let sc = |t: f64| if persp { 1.0 / (1.0 + kd * ((t - time) as f32).max(0.0)) } else { 1.0 };
         let y_of = |t: f64| if persp { vy + (hit_y - vy) * sc(t) } else { hit_y - ((t - time) as f32) * pps };
         let x_of = |x: f32, t: f64| vx + (x - vx) * sc(t);
-        let horizon = if persp { time + (1.2 / kd) as f64 } else { time + ((hit_y - top_y + 60.0) / pps) as f64 };
+        let sc_top = ((top_y - vy) / (hit_y - vy)).max(0.05);
+        let horizon = if persp { time + ((1.0 / sc_top - 1.0) * 1.08 / kd) as f64 } else { time + ((hit_y - top_y + 60.0) / pps) as f64 };
         let y_far = y_of(horizon);
         // The pulse of the music: 1 on each beat, falling away until the next.
         let bar_a = song.bars[bar_now.min(song.bars.len() - 1)];
@@ -1320,7 +1329,8 @@ impl Play {
                 ctx.store.settings.fingers = fingers_t;
                 ctx.store.save();
             }
-            let r = line(ctx, &mut y, "Piano sound", "More in Options");
+            let own = ctx.store.songs.get(self.song_idx).map_or(false, |e| !e.voice.is_empty());
+            let r = line(ctx, &mut y, "Piano sound", if own { "Kept for this song" } else { "For this song" });
             let loading = ctx.audio.loading.load(std::sync::atomic::Ordering::Relaxed);
             let mut step = 0;
             if ctx.ui.button(&mut ctx.cv, &ctx.inp, "msndl", Rect::new(r.x, r.y, 40.0, r.h), "‹", Style::Glass) {
@@ -1329,11 +1339,11 @@ impl Play {
             if ctx.ui.button(&mut ctx.cv, &ctx.inp, "msndr", Rect::new(r.x + r.w - 40.0, r.y, 40.0, r.h), "›", Style::Glass) {
                 step = 1;
             }
-            let voice = if loading { "Loading…".to_string() } else { ctx.store.settings.voice.trim_end_matches(".sf2").to_string() };
+            let voice = if loading { "Loading…".to_string() } else { ctx.song_sound(self.song_idx).trim_end_matches(".sf2").trim_end_matches(".SF2").to_string() };
             let voice = crate::fit(&mut ctx.cv, &voice, 14.0, Font::Bold, r.w - 100.0);
             ctx.cv.text(&voice, r.cx(), r.cy(), TextStyle::new(14.0, Font::Bold, TEXT).center());
             if step != 0 && !loading {
-                ctx.step_sound(step);
+                ctx.step_song_sound(self.song_idx, step);
             }
             let r = line(ctx, &mut y, "Volume", "The piano sound");
             ctx.cv.text(&format!("{:.0}%", ctx.store.settings.volume * 100.0), r.x + r.w, r.cy(), TextStyle::new(14.0, Font::Bold, TEXT).right());

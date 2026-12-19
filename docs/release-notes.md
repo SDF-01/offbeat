@@ -9,6 +9,9 @@ Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may 
 ## New in 0.5.0
 
 - **Decoration art in every world**, made with the ArtCraft tools: crystals, rings, orbs, hex frames and tiles drift around the screen. A large mandala turns in time with each bar in loud sections, and ripples spread in calm ones. A rune draws itself in as each new world arrives. Strong kicks set off light bursts, snares make sparkles, and drops send a shockwave and a rune across the screen. Everything takes on the world's colours and stays behind the notes.
+- **Piano sounds per song:** the pause menu's Piano sound now picks the sound for the song you're playing. Each song remembers its own, and Options sets the default.
+- **Steeper 3D highway:** the track leans much further back, so lanes rush together into the distance and the notes come at the keys from a steep angle. Set it under Options, Highway angle, from 30° to 70°. The default is 60°.
+- **Two new built-in voices:** Jazz Grand, bright and round with a long ring, and Honky-Tonk, a detuned bar-room upright. Free sampled soundbanks (`.sf2`) can go in the soundbanks folder too.
 - **The Import screen's pickers accept `.ob` packages**, MIDI and MusicXML, and add them straight to your songs.
 
 ## New in 0.4.0
