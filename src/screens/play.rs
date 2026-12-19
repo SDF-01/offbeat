@@ -169,6 +169,11 @@ impl Play {
             ctx.cv.art = cover;
         }
         ctx.audio.send(Cmd::AllOff);
+        // Each song can keep its own piano sound.
+        let sound = ctx.song_sound(opts.song);
+        if sound != ctx.store.settings.voice {
+            ctx.audio.set_voice(&sound, &crate::banks_dir());
+        }
         let backing_ready: Arc<std::sync::Mutex<Option<Result<Arc<crate::backing::Beats>, String>>>> = Default::default();
         let backing = ctx.store.backing(opts.song).map(|(path, offset)| {
             ctx.audio.send(Cmd::BackingVolume(ctx.store.settings.backing_volume));
@@ -1320,7 +1325,8 @@ impl Play {
                 ctx.store.settings.fingers = fingers_t;
                 ctx.store.save();
             }
-            let r = line(ctx, &mut y, "Piano sound", "More in Options");
+            let own = ctx.store.songs.get(self.song_idx).map_or(false, |e| !e.voice.is_empty());
+            let r = line(ctx, &mut y, "Piano sound", if own { "Kept for this song" } else { "For this song" });
             let loading = ctx.audio.loading.load(std::sync::atomic::Ordering::Relaxed);
             let mut step = 0;
             if ctx.ui.button(&mut ctx.cv, &ctx.inp, "msndl", Rect::new(r.x, r.y, 40.0, r.h), "‹", Style::Glass) {
@@ -1329,11 +1335,11 @@ impl Play {
             if ctx.ui.button(&mut ctx.cv, &ctx.inp, "msndr", Rect::new(r.x + r.w - 40.0, r.y, 40.0, r.h), "›", Style::Glass) {
                 step = 1;
             }
-            let voice = if loading { "Loading…".to_string() } else { ctx.store.settings.voice.trim_end_matches(".sf2").to_string() };
+            let voice = if loading { "Loading…".to_string() } else { ctx.song_sound(self.song_idx).trim_end_matches(".sf2").trim_end_matches(".SF2").to_string() };
             let voice = crate::fit(&mut ctx.cv, &voice, 14.0, Font::Bold, r.w - 100.0);
             ctx.cv.text(&voice, r.cx(), r.cy(), TextStyle::new(14.0, Font::Bold, TEXT).center());
             if step != 0 && !loading {
-                ctx.step_sound(step);
+                ctx.step_song_sound(self.song_idx, step);
             }
             let r = line(ctx, &mut y, "Volume", "The piano sound");
             ctx.cv.text(&format!("{:.0}%", ctx.store.settings.volume * 100.0), r.x + r.w, r.cy(), TextStyle::new(14.0, Font::Bold, TEXT).right());

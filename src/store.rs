@@ -85,6 +85,8 @@ pub struct SongEntry {
     pub backing_offset: f64,
     /// Cover art file inside the songs folder; empty for none.
     pub cover: String,
+    /// Piano sound for this song (a built-in voice or soundbank name); empty uses the one in Options.
+    pub voice: String,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -191,7 +193,7 @@ impl Store {
         if let Some(i) = existing {
             std::fs::write(self.dir.join("songs").join(&self.songs[i].file), bytes).map_err(|e| format!("Could not save the song ({e})"))?;
             let e = &mut self.songs[i];
-            *e = SongEntry { plays: e.plays, backing: std::mem::take(&mut e.backing), backing_offset: e.backing_offset, cover: std::mem::take(&mut e.cover), ..entry_for(&song, e.id, e.file.clone()) };
+            *e = SongEntry { plays: e.plays, backing: std::mem::take(&mut e.backing), backing_offset: e.backing_offset, cover: std::mem::take(&mut e.cover), voice: std::mem::take(&mut e.voice), ..entry_for(&song, e.id, e.file.clone()) };
             self.save();
             return Ok(i);
         }

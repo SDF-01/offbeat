@@ -23,7 +23,7 @@ pub enum Cmd {
 }
 
 /// The built-in piano voices, in the order `Cmd::Voice` counts them.
-pub const VOICES: [&str; 5] = ["Concert Grand", "Soft Felt", "Bright Stage", "Warm Upright", "Electric"];
+pub const VOICES: [&str; 7] = ["Concert Grand", "Soft Felt", "Bright Stage", "Warm Upright", "Electric", "Jazz Grand", "Honky-Tonk"];
 
 const MAX_PARTIALS: usize = 14;
 const MAX_VOICES: usize = 48;
@@ -45,12 +45,16 @@ struct Timbre {
     electric: bool,
 }
 
-const TIMBRES: [Timbre; 5] = [
+const TIMBRES: [Timbre; 7] = [
     Timbre { partials: 14, dark: 1.0, detune: 1.1, ring: 1.0, attack: 0.002, thump: 0.5, electric: false },
     Timbre { partials: 9, dark: 2.3, detune: 0.8, ring: 0.8, attack: 0.012, thump: 0.25, electric: false },
     Timbre { partials: 14, dark: 0.55, detune: 0.9, ring: 0.9, attack: 0.0015, thump: 0.7, electric: false },
     Timbre { partials: 11, dark: 1.35, detune: 3.2, ring: 0.55, attack: 0.003, thump: 0.8, electric: false },
     Timbre { partials: 1, dark: 1.0, detune: 0.0, ring: 1.0, attack: 0.002, thump: 0.0, electric: true },
+    // Jazz Grand: bright but round, long ringing, a little chorus between the strings.
+    Timbre { partials: 13, dark: 0.75, detune: 1.8, ring: 1.25, attack: 0.0022, thump: 0.6, electric: false },
+    // Honky-Tonk: strings tuned well apart for that bar-room wobble, short and percussive.
+    Timbre { partials: 12, dark: 0.7, detune: 11.0, ring: 0.65, attack: 0.0015, thump: 0.95, electric: false },
 ];
 
 /// A decaying sine kept as a rotating pair, so each sample costs four multiplies and no `sin`.
