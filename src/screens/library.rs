@@ -15,6 +15,11 @@ use winit::keyboard::KeyCode;
 /// The song last looked at, so coming back from a play lands on it again.
 static LAST: AtomicUsize = AtomicUsize::new(usize::MAX);
 
+/// The song the library should show next time it opens.
+pub fn remember(i: usize) {
+    LAST.store(i, Ordering::Relaxed);
+}
+
 /// Tab label and the store category behind it (the first and last are special).
 const SHELVES: [(&str, &str); 9] = [("MY SONGS", ""), ("BASICS", "SCALE BASICS"), ("SCALES", "FULL SCALES"), ("ARPEGGIOS", "ARPEGGIOS"), ("TECHNIQUE", "TECHNIQUE"), ("VIRTUOSO", "VIRTUOSO"), ("POWER", "POWER"), ("JAZZ", "JAZZ & RHYTHM"), ("ALL", "")];
 const ALL: usize = SHELVES.len() - 1;
