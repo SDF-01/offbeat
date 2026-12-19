@@ -19,6 +19,7 @@ mod store;
 mod theme;
 mod transcribe;
 mod worlds;
+mod decor;
 mod ui;
 
 use audio::{Audio, Cmd};

@@ -57,6 +57,14 @@ pub struct Play {
     /// Seconds since the last drop, and the word stamped across the screen for it.
     drop_age: f32,
     stamp: usize,
+    /// Decoration art set off by the music: (art, x, y, size, turn, age, life, colour).
+    pops: Vec<(crate::decor::Art, f32, f32, f32, f32, f32, f32, C)>,
+    /// Counts cues, to place pops without randomness.
+    pop_n: u32,
+}
+
+fn hash1(n: f32) -> f32 {
+    ((n * 12.9898).sin() * 43758.547).fract().abs()
 }
 
 /// Words slammed across the backdrop on a drop.
@@ -168,7 +176,7 @@ impl Play {
             offset
         });
         let sections = plan_worlds(&song, None);
-        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false, beats: None, beat_t: f64::MIN, intro: Some(0.0), has_cover, menu_hidden: false, sections, world_idx: 0, world_prev: (0, [0; 4]), wipe: 1.0, swing: 0.0, drop_age: 99.0, stamp: 0 }
+        Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false, beats: None, beat_t: f64::MIN, intro: Some(0.0), has_cover, menu_hidden: false, sections, world_idx: 0, world_prev: (0, [0; 4]), wipe: 1.0, swing: 0.0, drop_age: 99.0, stamp: 0, pops: Vec::new(), pop_n: 0 }
     }
 
     /// Keeps the backing track where the song is: same place, same tempo, stopped while the
@@ -207,14 +215,106 @@ impl Play {
         let hit_y = ctx.cv.h - (ctx.cv.h * 0.2).clamp(120.0, 200.0);
         for &(_, cue, k) in beats.cues[first..].iter().take_while(|c| c.0 <= now) {
             match cue {
-                crate::backing::Cue::Kick => self.fx.kick(k),
-                crate::backing::Cue::Snap => self.fx.snap(k),
+                crate::backing::Cue::Kick => {
+                    self.fx.kick(k);
+                    if k > 0.55 {
+                        self.pop(crate::decor::Art::Burst, w, hit_y, 0.35, 0.8 + k);
+                    }
+                }
+                crate::backing::Cue::Snap => {
+                    self.fx.snap(k);
+                    if k > 0.5 {
+                        self.pop(crate::decor::Art::Sparkle, w, hit_y, 0.3, 0.5 + k * 0.5);
+                    }
+                }
                 crate::backing::Cue::Drop => {
                     self.fx.quake(w * 0.5, hit_y - 40.0, w, crate::theme::a());
                     self.drop_age = 0.0;
                     self.stamp = (self.stamp + 1 + (now * 7.0) as usize % 3) % STAMPS.len();
+                    let col = self.world_color(1);
+                    self.pops.push((crate::decor::Art::Shock, w * 0.5, hit_y * 0.5, w.max(hit_y) * 1.2, 0.0, 0.0, 0.9, col));
+                    self.pops.push((crate::decor::Art::Glyph, w * 0.5, hit_y * 0.45, hit_y * 0.9, 0.0, 0.0, 1.8, self.world_color(3)));
                 }
             }
+        }
+    }
+
+    /// A world colour of the section playing now (0..3), or the theme's when worlds are off.
+    fn world_color(&self, k: usize) -> C {
+        match self.sections.get(self.world_idx) {
+            Some(sec) => hex(crate::worlds::PALETTES[sec.palette][k % 4]),
+            None => if k % 2 == 0 { crate::theme::a() } else { crate::theme::b() },
+        }
+    }
+
+    /// Sets off a piece of decoration art somewhere above the highway's end.
+    fn pop(&mut self, art: crate::decor::Art, w: f32, hit_y: f32, life: f32, scale: f32) {
+        self.pop_n += 1;
+        let n = self.pop_n as f32;
+        let (x, y) = (w * (0.08 + 0.84 * hash1(n)), hit_y * (0.12 + 0.6 * hash1(n + 7.3)));
+        let size = hit_y * (0.18 + 0.16 * hash1(n + 3.1)) * scale;
+        let col = self.world_color(self.pop_n as usize % 4);
+        self.pops.push((art, x, y, size, hash1(n + 9.9) * 6.283, 0.0, life, col));
+        if self.pops.len() > 40 {
+            self.pops.remove(0);
+        }
+    }
+
+    /// The world's decoration art, behind the notes: a slow centrepiece that keeps time with
+    /// the bar, shapes drifting around it, and whatever the music set off.
+    fn draw_decor(&mut self, ctx: &mut Ctx, w: f32, hit_y: f32, dt: f32) {
+        use crate::decor::Art;
+        for p in self.pops.iter_mut() {
+            p.5 += dt;
+        }
+        self.pops.retain(|p| p.5 < p.6);
+        if !ctx.store.settings.worlds || ctx.store.settings.fx <= 0.0 {
+            return;
+        }
+        let Some(sec) = self.sections.get(self.world_idx).copied() else { return };
+        let t = self.session.time;
+        let song = &self.session.song;
+        let b = song.bar_of(t.max(0.0));
+        let (b0, b1) = (song.bars.get(b).copied().unwrap_or(0.0), song.bars.get(b + 1).copied().unwrap_or(song.bars.get(b).copied().unwrap_or(0.0) + 2.0));
+        let bar = (((t - b0) / (b1 - b0).max(0.1)).clamp(0.0, 0.999)) as f32;
+        let kick = self.fx.zoom.min(1.0);
+        let k = ctx.store.settings.fx.min(1.2);
+        let pal = crate::worlds::PALETTES[sec.palette].map(hex);
+        let local = (t - sec.start.max(0.0)).max(0.0) as f32;
+        let cv = &mut ctx.cv;
+        let (cx, cy) = (w * 0.5, hit_y * 0.48);
+        let big = w.min(hit_y * 1.6);
+        // Centrepiece: a mandala that turns once a bar in loud parts, ripples in calm ones.
+        let loud = sec.drop || sec.energy > 0.6;
+        let (art, frame) = if loud { (Art::Mandala, (bar * 16.0) as usize) } else { (Art::Ripple, ((bar * 2.0).fract() * 16.0) as usize) };
+        cv.sprite(art, frame, cx, cy, big * (0.95 + 0.08 * kick), sec.spin * local * 2.0, alpha(pal[0], 0.20 * k * self.wipe), true);
+        // A rune draws itself in as each new world arrives.
+        if local < 1.6 {
+            cv.sprite(Art::Glyph, (local / 1.6 * 16.0) as usize, cx, cy, big * 0.55, 0.0, alpha(pal[3], 0.35 * k), true);
+        }
+        // Drifting shapes, two kinds per world.
+        let kinds = match sec.scene % 3 {
+            0 => (Art::Shard, Art::Sparkle),
+            1 => (Art::Ring, Art::Orb),
+            _ => (Art::HexRing, Art::Tile),
+        };
+        let time = ctx.time;
+        for i in 0..12 {
+            let fi = i as f32 + sec.palette as f32 * 13.0;
+            let orbit = 0.3 + 0.65 * hash1(fi + 1.0);
+            let ang = time * (0.05 + 0.12 * hash1(fi + 2.0)) * if i % 2 == 0 { 1.0 } else { -1.0 } + fi * 2.4;
+            let (x, y) = (cx + ang.cos() * orbit * w * 0.5, cy + ang.sin() * orbit * hit_y * 0.5);
+            let size = hit_y * (0.05 + 0.08 * hash1(fi + 3.0)) * (1.0 + 0.35 * kick);
+            let art = if i % 2 == 0 { kinds.0 } else { kinds.1 };
+            cv.sprite(art, 0, x, y, size, time * (0.3 + hash1(fi + 4.0)) * if i % 3 == 0 { -1.0 } else { 1.0 }, alpha(pal[i % 4], (0.28 + 0.3 * sec.energy) * k), true);
+        }
+        // What the music set off.
+        for &(art, x, y, size, rot, age, life, col) in &self.pops {
+            let f = age / life;
+            let frame = (f * art.frames() as f32) as usize;
+            let fade = if art.frames() == 1 { (1.0 - f) * (1.0 + 0.6 * (1.0 - f)) } else { 1.0 - f * f };
+            let grow = if art.frames() == 1 { 0.6 + 0.6 * f } else { 1.0 };
+            cv.sprite(art, frame, x, y, size * grow, rot + f * 1.2, alpha(col, 0.75 * fade * k), true);
         }
     }
 
@@ -473,6 +573,11 @@ impl Play {
         ctx.fp.tear = if ctx.store.settings.glitch { self.fx.tear * fxk } else { 0.0 };
         self.update_world(ctx, dt);
         ctx.fp.steady = hit_y / h;
+
+        // ---- World: decoration art behind everything ----
+        ctx.cv.layer = Layer::World;
+        ctx.cv.shake = self.fx.shake_offset();
+        self.draw_decor(ctx, w, hit_y, dt);
 
         let s = &self.session;
         let song = s.song.clone();

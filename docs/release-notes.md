@@ -6,6 +6,11 @@
 
 Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**.
 
+## New in 0.5.0
+
+- **Decoration art in every world**, made with the ArtCraft tools: crystals, rings, orbs, hex frames and tiles drift around the screen. A large mandala turns in time with each bar in loud sections, and ripples spread in calm ones. A rune draws itself in as each new world arrives. Strong kicks set off light bursts, snares make sparkles, and drops send a shockwave and a rune across the screen. Everything takes on the world's colours and stays behind the notes.
+- **The Import screen's pickers accept `.ob` packages**, MIDI and MusicXML, and add them straight to your songs.
+
 ## New in 0.4.0
 
 - **Song worlds:** every song is cut into sections, every eight bars and at each drop. Each section gets its own world: a backdrop, colours and a slow camera turn. A new world opens out of the centre of the screen. Five new backdrops join the old ones: a hexagon tunnel, a kaleidoscope, a city skyline, orbiting moons and glowing tide lines. Switch them off under Options, Song worlds.
