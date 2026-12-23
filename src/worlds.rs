@@ -25,7 +25,7 @@ pub const CALM: [u32; 5] = [1, 2, 4, 8, 9];
 pub const LOUD: [u32; 5] = [0, 3, 5, 6, 7];
 
 /// Backdrop colour sets (four lights each, as in a theme's `bg`).
-pub const PALETTES: [[u32; 4]; 10] = [
+pub const PALETTES: [[u32; 4]; 19] = [
     [0xff3d9a, 0x29d3ff, 0x5a2cff, 0xffb347], // neon
     [0x40ffb0, 0x3060ff, 0x08182a, 0xa0ffe0], // glacier
     [0xff7a30, 0xa02818, 0x200808, 0xffd070], // ember
@@ -36,7 +36,20 @@ pub const PALETTES: [[u32; 4]; 10] = [
     [0xff4060, 0xffc040, 0x2a0410, 0xffffff], // crimson
     [0x8aff5a, 0x16b0ff, 0x062018, 0xf0ff9a], // jungle
     [0xd0d8ff, 0x7080c0, 0x0c0c1c, 0xffc8a0], // silver
+    // From here on: worlds that belong to one song (see `story`), never dealt to others.
+    [0x8fb8ff, 0x3a6ea8, 0x061428, 0xfff0d0], // moonlit shore
+    [0x4fe0ff, 0x1b7fd0, 0x031b3a, 0xe8ffff], // sinking
+    [0x38ffd8, 0x7a5cff, 0x01060f, 0xff8ad0], // abyss
+    [0xff5a2a, 0xffb03a, 0x0a0818, 0xfff0b0], // fire festival
+    [0x2fb8ff, 0xff3d6e, 0x020a1c, 0xffffff], // maelstrom
+    [0xa8d4ff, 0x5a86d8, 0x050b1e, 0xf4f8ff], // frozen lake
+    [0x7fe8ff, 0x9a7bff, 0x060a24, 0xffffff], // ice cathedral
+    [0xc8e4ff, 0x4a78c0, 0x0a1428, 0xffffff], // blizzard
+    [0x50ffc0, 0xb070ff, 0x040a1c, 0xf0fbff], // aurora
 ];
+
+/// How many of `PALETTES` any song can be given.
+const SHARED: usize = 10;
 
 /// Bars per phrase when nothing else marks a section.
 const PHRASE: usize = 8;
@@ -97,9 +110,9 @@ pub fn plan(bars: &[f64], drops: &[f64], energy: impl Fn(f64, f64) -> f32, seed:
         if prev.map_or(false, |p| p.scene == scene) {
             scene = pool[((r + 1) % pool.len() as u64) as usize];
         }
-        let mut palette = ((r >> 8) % PALETTES.len() as u64) as usize;
+        let mut palette = ((r >> 8) % SHARED as u64) as usize;
         if prev.map_or(false, |p| p.palette == palette) {
-            palette = (palette + 1) % PALETTES.len();
+            palette = (palette + 1) % SHARED;
         }
         let sign = if (r >> 16) & 1 == 0 { 1.0 } else { -1.0 };
         let spin = sign * (0.012 + 0.03 * ((r >> 20) % 100) as f32 / 100.0) * if loud { 2.0 } else { 1.0 };

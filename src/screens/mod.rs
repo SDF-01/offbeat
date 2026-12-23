@@ -3,6 +3,7 @@ pub mod import;
 pub mod library;
 pub mod options;
 pub mod play;
+pub mod story;
 
 use crate::gfx::text::Font;
 use crate::gfx::{alpha, hex, Rect, TextStyle, WHITE};

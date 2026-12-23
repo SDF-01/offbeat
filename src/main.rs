@@ -16,6 +16,7 @@ mod musicxml;
 mod screens;
 mod song;
 mod store;
+mod story;
 mod theme;
 mod transcribe;
 mod worlds;
@@ -491,6 +492,11 @@ impl ApplicationHandler for App {
             };
             let song = args.iter().position(|a| a == "--song").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok()).unwrap_or(0);
             running.start(StartOpts { song, mode, hands: Hands::Both, speed: 1.0, loop_bars: None });
+            // Developer aid: `--at <seconds>` jumps into the song.
+            let at = args.iter().position(|a| a == "--at").and_then(|i| args.get(i + 1)).and_then(|n| n.parse().ok());
+            if let (Some(t), Screen::Play(p)) = (at, &mut running.screen) {
+                p.jump(t);
+            }
             // Developer aid: `--menu` opens the song with its menu showing.
             if let (true, Screen::Play(p)) = (args.iter().any(|a| a == "--menu"), &mut running.screen) {
                 p.session.paused = true;

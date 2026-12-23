@@ -11,6 +11,8 @@ struct Globals {
     pal: array<vec4<f32>, 4>,
     prev: array<vec4<f32>, 4>,
     world: vec4<f32>, // wipe, kick, camera turn, camera zoom
+    story: vec4<f32>, // seconds in this section, its strength, last accent, strength of the last section
+    hits: array<vec4<f32>, 8>, // latest notes: x 0..1, age in seconds, strength, pitch 0..1
 };
 
 @group(0) @binding(0) var<uniform> G: Globals;
@@ -281,6 +283,7 @@ fn rot(v: vec2<f32>, a: f32) -> vec2<f32> {
 fn scene_col(scene: u32, uv_in: vec2<f32>, q: vec2<f32>, aspect: f32, t: f32, prog: f32) -> vec3<f32> {
     // The camera can turn past the screen's edges; keep gradients defined there.
     let uv = clamp(uv_in, vec2<f32>(0.0), vec2<f32>(1.0));
+    if (scene >= 10u) { return story_scene(scene, uv, q, aspect, t); }
     var col = vec3<f32>(0.0);
     let K = G.world.y;
     let c = q - vec2<f32>(aspect * 0.5, 0.5);
@@ -526,14 +529,23 @@ fn fs_bg(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let prog = clamp(G.pad, 0.0, 1.0);
     // Backdrop camera: each section turns and zooms the world slowly; drops swing it.
     let ctr = vec2<f32>(aspect * 0.5, 0.5);
-    let qc = rot(vec2<f32>(uv0.x * aspect, uv0.y) - ctr, G.world.z) / max(G.world.w, 0.2) + ctr;
+    var qc = rot(vec2<f32>(uv0.x * aspect, uv0.y) - ctr, G.world.z) / max(G.world.w, 0.2) + ctr;
+    let scene = u32(G.pal[0].a + 0.5);
+    var shine = 0.0;
+    if (scene >= 10u) {
+        let b = story_bend(qc, scene, aspect, t);
+        qc = b.xy;
+        shine = b.z;
+    }
     let uvc = vec2<f32>(qc.x / aspect, qc.y);
     for (var i = 0; i < 4; i = i + 1) { P[i] = G.pal[i]; }
-    var col = scene_col(u32(G.pal[0].a + 0.5), uvc, qc, aspect, t, prog);
+    ST = G.story.xyz;
+    var col = scene_col(scene, uvc, qc, aspect, t, prog);
     let wipe = G.world.x;
     if (wipe < 0.999) {
         // The new world opens out of the centre over the old one.
         for (var i = 0; i < 4; i = i + 1) { P[i] = G.prev[i]; }
+        ST = vec3<f32>(60.0, G.story.w, G.story.z);
         let old = scene_col(u32(G.prev[0].a + 0.5), uvc, qc, aspect, t, prog);
         let e = 1.0 - pow(1.0 - wipe, 3.0);
         let rad = e * (length(vec2<f32>(aspect, 1.0)) * 0.5 + 0.05);
@@ -541,7 +553,11 @@ fn fs_bg(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
         let m = smoothstep(rad, rad - 0.03, d);
         col = mix(old, col, m) + mix(G.pal[0].rgb, vec3<f32>(1.0), 0.4) * exp(-abs(d - rad) * 70.0) * (1.0 - wipe) * 1.4;
     }
-    if (G.prev[3].a > 0.5) {
+    if (scene >= 10u) {
+        col = col + mix(G.pal[0].rgb, G.pal[3].rgb, 0.6) * shine;
+        // Dimmer behind the song's title bar, so that stays readable.
+        col = col * mix(0.40, 1.0, smoothstep(0.05, 0.20, uv0.y));
+    } else if (G.prev[3].a > 0.5) {
         col = chaos(col, qc, aspect, t);
     }
     let q = vec2<f32>(uv0.x * aspect, uv0.y);
@@ -550,7 +566,7 @@ fn fs_bg(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     // Speed lines that wake up with the combo.
     let lane = floor(uv.x * 150.0);
     let lh = hash(vec2<f32>(lane, 7.0));
-    if (lh > 0.80) {
+    if (lh > 0.80 && scene < 10u) {
         let ph2 = fract(uv.y * 0.55 - t * (0.5 + lh * 1.6) + lh * 13.0);
         col = col + mix(G.pal[1].rgb, G.pal[0].rgb, lh) * pow(ph2, 14.0) * G.energy * 0.32;
     }
