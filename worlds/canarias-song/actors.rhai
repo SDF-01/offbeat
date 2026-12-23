@@ -1,5 +1,5 @@
-// The moving things in Canaria's Song: golden canaries that gather as the song grows, feathers,
-// and a staff between the hands on which the melody writes itself.
+// The moving things in Canaria's Song: a few golden birds round the singer, feathers, small
+// Unknown that dive past, and a staff over the keys on which the melody writes itself.
 
 fn start() {
     // What the melody has written: x, step on the staff, age.
@@ -11,12 +11,12 @@ fn note() {
     this.hum = 1.0;
     if right {
         if this.notes.len() < 40 { this.notes.push(#{ x: x, step: (pitch - 60) % 12 / 11.0, age: 0.0, tall: strength }); }
-        emit("gold", x, h - 8, 5 * k, 0.8 + 0.4 * strength, if place == "code" { c0 } else { hex("#ffd35a") });
+        emit("gold", x, h - 8, 5 * k, 0.8 + 0.4 * strength, if place == "gate" { c0 } else { hex("#ffd35a") });
         if rand() < 0.55 { emit("feather", x, h - 12, 1, 0.8 + 0.4 * strength, mix(hex("#ffdc70"), white, rand())); }
     } else {
         switch place {
-            "redsky" => emit("ember", x, h - 6, 7 * k, 0.7 + 0.6 * strength, c0),
-            "code" => emit("bits", x, h - 6, 5 * k, 0.6 + 0.5 * strength, c0),
+            "unknown" => { emit("ember", x, h - 6, 7 * k, 0.7 + 0.6 * strength, c0); emit("petal", x, h - 8, 2 * k, 0.8 + 0.5 * strength, c0); }
+            "gate" => emit("bits", x, h - 6, 5 * k, 0.6 + 0.5 * strength, c0),
             _ => emit("gold", x, h - 6, 5 * k, 0.6 + 0.5 * strength, c1),
         }
         emit("quaver", x, h - 12, 1, 0.8, mix(c0, white, 0.4));
@@ -26,8 +26,8 @@ fn note() {
 fn drop() {
     for i in 0..16 {
         let x = w * (i + 0.5) / 16;
-        emit("feather", x, h - 10, 4 * k, 2.2, mix(hex("#ffd35a"), white, rand()));
-        emit(switch place { "redsky" => "ember", "code" => "bits", _ => "gold" }, x, h - 8, 12 * k, 1.6, if i % 2 == 0 { c0 } else { c3 });
+        emit(if place == "unknown" { "petal" } else { "feather" }, x, h - 10, 4 * k, 2.2, if place == "unknown" { c0 } else { mix(hex("#ffd35a"), white, rand()) });
+        emit(switch place { "unknown" => "ember", "gate" => "bits", _ => "gold" }, x, h - 8, 12 * k, 1.6, if i % 2 == 0 { c0 } else { c3 });
     }
 }
 
@@ -43,14 +43,14 @@ fn back() {
     let gold = hex("#ffd24a"); let pale = hex("#fff4c8");
 
     // The flock: always flying round to the right, wider and faster as the song grows.
-    let many = switch place { "bay" => 5, "voice" => 12, "code" => 8, "redsky" => 7, _ => 26 };
+    let many = switch place { "sea" => 4, "voice" => 9, "gate" => 3, "unknown" => 0, _ => 18 };
     for i in 0..many {
         let f = i + 0.0;
         let near = hash(f + 1.3);
         let size = h * (0.06 + 0.13 * near * near);
         let flap = (time * (1.7 + 0.8 * near) + hash(f + 6)) * 16;
         let col = mix(gold, pale, hash(f + 4));
-        if place == "morning" {
+        if place == "light" {
             // Up the spiral into the light.
             let u = fract(hash(f + 2) + time * (0.07 + 0.05 * near));
             let r = w * 0.62 * (1 - u) * (1 - u) + 20;
@@ -69,13 +69,43 @@ fn back() {
         }
     }
 
+    if place == "unknown" || place == "gate" {
+        // The small ones, diving by at the sides and trailing violet.
+        let n = if place == "gate" { 6 } else { 12 };
+        for i in 0..n {
+            let f = i + 0.0;
+            let near = hash(f + 1.3);
+            let way = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let at = |v| {
+                let r = 0.12 + 0.95 * v;
+                [w * (0.5 + way * r * 0.62), h * (0.26 + 0.34 * (hash(f + 5) - 0.35) * r * 1.8 + 0.04 * sin(v * 12 + f))]
+            };
+            let u = fract(hash(f + 2) + time * (0.10 + 0.14 * near));
+            let p = at.call(u); let q = at.call(u - 0.004);
+            let turn = atan2(p[1] - q[1], p[0] - q[0]);
+            let size = h * (0.02 + (0.10 + 0.08 * near) * u);
+            let pink = hex("#ff9ccc"); let violet = hex("#a050ff");
+            let b = clamp(u * 5, 0, 1) * a;
+            line(p[0], p[1], p[0] - cos(turn) * size * 3.2, p[1] - sin(turn) * size * 3.2, size * 0.16, fade(violet, 0.45 * b), fade(violet, 0));
+            // Its eye is at the picture's left, so it is turned to look where it goes.
+            sprite("drifter", 0, p[0], p[1], size, turn + PI, fade(mix(pink, white, 0.45), 0.95 * b));
+            spark(p[0] + cos(turn) * size * 0.14, p[1] + sin(turn) * size * 0.14, size * 0.14, 1, 0, fade(glow(hex("#ff1830"), 1.8), b), fade(hex("#ff1830"), 0));
+        }
+        for i in 0..14 {
+            let f = i + 0.0;
+            let u = fract(hash(f + 3) + time * (0.06 + 0.06 * hash(f)));
+            let ang = hash(f + 9) * 6.283 + u * 1.2;
+            sprite("petal", 0, w * 0.5 + cos(ang) * w * 0.6 * u, h * 0.30 + sin(ang) * h * 0.7 * u, h * (0.012 + 0.05 * u), time * 2 + f, fade(if place == "gate" { c0 } else { hex("#ff3fa0") }, 0.75 * (1 - u) * clamp(u * 6, 0, 1) * a));
+        }
+    }
+
     // Feathers falling, turning over as they come.
     for i in 0..10 + (16 * power).to_int() {
         let f = i + 0.0;
         let near = hash(f + 0.9);
         let u = fract(hash(f + 5) + time * (0.03 + 0.045 * near));
         let x = w * hash(f + 7) + sin(u * 15 + f) * 40;
-        sprite("feather", time * 5 + f * 3, x, h * (u * 1.12 - 0.06), h * (0.028 + 0.065 * near), sin(u * 15 + f + 1.5) * 0.9, fade(if place == "redsky" { mix(c0, pale, 0.4 * near) } else { mix(gold, white, near) }, (0.25 + 0.45 * near) * a));
+        sprite("feather", time * 5 + f * 3, x, h * (u * 1.12 - 0.06), h * (0.028 + 0.065 * near), sin(u * 15 + f + 1.5) * 0.9, fade(if place == "unknown" { mix(white, c0, 0.3 * near) } else { mix(gold, white, near) }, (0.25 + 0.45 * near) * a));
     }
 
     if since_drop < 2.4 {

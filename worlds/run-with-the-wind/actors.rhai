@@ -1,102 +1,137 @@
-// The moving things in Run with the Wind: ten runners in step with the beat, the relay sash
-// flying across the sky, gusts from every key, and leaves.
+// The moving things in Reset: one runner in a green jersey, in step with the beat, through the
+// rain, the summer, the autumn and the snow; a dog asleep; and the flowers of each season.
 
 fn start() {
     this.gusts = [];
-    this.warm = 0.0;
 }
 
 fn note() {
-    this.warm = 1.0;
     if right {
         if this.gusts.len() < 40 { this.gusts.push(#{ x: x, tall: h * (0.16 + 0.34 * strength), age: 0.0, curl: 0.5 + rand() }); }
-        emit("leaf", x, h - 10, 1 + 1.5 * k * strength, 0.8 + 0.5 * strength, if rand() < 0.3 { c3 } else { c0 });
+        let n = 1 + 1.5 * k * strength; let up = 0.8 + 0.5 * strength;
+        switch place {
+            "rain" => emit("hydrangea", x, h - 10, n, up, if rand() < 0.5 { c0 } else { mix(c0, hex("#5a8cff"), 0.6) }),
+            "summer" => emit("nanohana", x, h - 10, n, up, if rand() < 0.3 { c3 } else { c0 }),
+            "autumn" => emit("cosmos", x, h - 10, n, up, if rand() < 0.4 { c3 } else { hex("#ff7ab0") }),
+            "winter" => emit("flake", x, h - 8, 7 * k, up, c3),
+            _ => emit("cosmos", x, h - 10, n, up, if rand() < 0.5 { c0 } else { c3 }),
+        }
     } else {
-        // A footfall.
-        emit("stride", x, h - 5, 7 * k, 0.6 + 0.6 * strength, mix(c3, c0, 0.4));
-        emit("dust", x, h - 5, 4 * k, 1, c1);
+        // A footfall: water thrown up, dust, or snow.
+        emit(switch place { "rain" => "splash", "winter" => "flake", _ => "stride" }, x, h - 5, 8 * k, 0.6 + 0.6 * strength, mix(c3, c0, 0.3));
     }
 }
 
 fn drop() {
+    let many = 6 * k;
     for i in 0..16 {
         let x = w * (i + 0.5) / 16;
-        emit("leaf", x, h * (0.3 + 0.65 * rand()), 7 * k, 1.6, if i % 3 == 0 { c3 } else { c0 });
-        emit(if place == "finish" { "tape" } else { "stride" }, x, h - 8, 14 * k, 1.4, switch i % 3 { 0 => c0, 1 => c1, _ => c3 });
+        emit(if place == "summer" { "nanohana" } else { "cosmos" }, x, h * (0.3 + 0.65 * rand()), many, 1.6, switch i % 3 { 0 => c3, 1 => c0, _ => hex("#ff7ab0") });
+        emit("stride", x, h - 8, 14 * k, 1.4, switch i % 3 { 0 => c0, 1 => c1, _ => c3 });
     }
+}
+
+// Him, with the light of the place along one edge. phase counts strides.
+fn run(x, y, size, phase, dark, rim, green, a) {
+    sprite("runner", phase, x, y, size, 0, fade(mix(rim, dark, 0.35), 0.80 * a));
+    sprite("jersey", phase, x, y, size, 0, fade(green, 0.95 * a));
 }
 
 fn back() {
     let a = k * wipe;
-    // The sash: a long ribbon in the team's colours, blown the way they run.
-    let n = 40;
-    let come = clamp(since_place / 1.6, 0, 1);
-    let y0 = h * (switch place { "finish" => 0.20, "night" => 0.30, _ => 0.23 });
-    let reach = 1.25 * come;
-    let top = []; let low = []; let mid = [];
-    for i in 0..n + 1 {
-        let u = i / 40.0;
-        let x = w * (-0.12 + reach * u);
-        let y = y0 + (sin(u * 6 - time * 2.1) * 0.050 + sin(u * 13 - time * 3.4) * 0.018 + (u - 0.5) * (u - 0.5) * 0.30) * h;
-        let wide = 9 + 8 * sin(u * 9 - time * 2.6);
-        top.push([x, y - wide]); low.push([x, y + wide]); mid.push([x, y]);
-    }
-    let green = hex("#1fae6a"); let silver = hex("#eaf6f0");
-    curve(mid, 26, fade(green, 0.34 * a), fade(green, 0));
-    curve(top, 3, fade(glow(silver, 1.3), 0.7 * a), fade(green, 0));
-    curve(low, 3, fade(glow(silver, 1.3), 0.7 * a), fade(green, 0));
+    let step = time * 1.45 * 16;
+    let green = switch place { "winter" => hex("#1c7a5c"), "autumn" => hex("#0c6a58"), _ => hex("#28b070") };
+    let dark = switch place { "summer" => hex("#20344a"), "winter" => hex("#0c1230"), "autumn" => hex("#30121c"), "sky" => hex("#141238"), _ => hex("#16242a") };
 
-    // The ten. One stride takes two beats' worth of steps, so a foot lands on every beat.
-    if place != "finish" && place != "wind" {
-        let ground = h * (switch place { "dawn" => 0.835, "road" => 0.90, _ => 0.86 });
-        let tone = switch place { "dawn" => hex("#0c0f26"), "road" => hex("#0a1a30"), _ => hex("#05071a") };
-        for i in 0..10 {
+    // Flowers of the season standing at both sides, nodding.
+    let kind = switch place { "rain" => "hydrangea", "summer" => "nanohana", "autumn" => "cosmos", "sky" => "cosmos", _ => "" };
+    if kind != "" {
+        for i in 0..16 {
             let f = i + 0.0;
-            // Five to a side, so the notes never cover them.
-            let side = if i < 5 { 0.025 + 0.048 * i } else { 0.755 + 0.048 * (i - 5) };
-            let x = w * (side + 0.010 * sin(time * 0.35 + f * 1.7)) + 14;
-            let size = h * (0.215 + 0.02 * hash(f + 3));
-            let phase = (time * 1.45 + hash(f + 9) * 0.35) * 16;
-            // Not glowing: a dark figure with a lit edge.
-            sprite("runner", phase, x + 2.5, ground - size * 0.38 - 2, size, 0, fade(c3, 0.55 * a));
-            sprite("runner", phase, x, ground - size * 0.38, size, 0, fade(mix(c0, c3, 0.3 + 0.5 * ping), 0.35 * a));
-        }
-    } else {
-        // Close enough to touch: two great figures at the sides, made of light.
-        for i in 0..3 {
-            for s in [0, 1] {
-                let near = 1 - i * 0.26;
-                let x = w * (if s == 0 { 0.13 + 0.10 * i } else { 0.87 - 0.10 * i }) + sin(time * 0.8 + i + s) * 8;
-                let size = h * 0.60 * near;
-                let col = if s == 0 { c0 } else { c1 };
-                for g in 0..4 {
-                    let lag = 3 - g;
-                    sprite("runner", (time * 1.45 + i * 0.3 + s * 0.5) * 16 - lag * 1.2, x - lag * size * 0.11, h * 0.60 + 6 * i, size, 0, fade(mix(col, c3, 0.2 + 0.2 * g), (if g == 3 { 0.62 } else { 0.05 + 0.03 * g }) * (1 - 0.24 * i) * a));
+            let near = hash(f + 1.7);
+            let side = if i % 2 == 0 { 0.005 + 0.23 * hash(f + 4) } else { 0.995 - 0.23 * hash(f + 4) };
+            let size = h * (0.06 + 0.07 * near);
+            let tall = h * (0.07 + 0.20 * near);
+            let sway = sin(time * 1.7 + f * 1.3) * 9 * (0.5 + power) + 6 * ping;
+            let x = w * side; let y = h - tall;
+            let stalk = hex("#2c5a34");
+            curve([[x, h + 4.0], [x + sway * 0.2, h - tall * 0.5], [x + sway, y]], 4, fade(stalk, 0.85 * a), fade(stalk, 0));
+            let col = switch place {
+                "rain" => if i % 3 == 0 { hex("#6a8cf0") } else if i % 3 == 1 { c0 } else { hex("#d890d0") },
+                "summer" => c0,
+                _ => if i % 3 == 0 { c3 } else if i % 3 == 1 { hex("#ff7ab0") } else { hex("#d84a90") },
+            };
+            if place == "rain" {
+                // A head is many small florets.
+                for j in 0..7 {
+                    let g = j * 2.4;
+                    let r = size * 0.30 * (if j == 0 { 0.0 } else { 1.0 });
+                    sprite(kind, 0, x + sway + cos(g) * r, y + sin(g) * r * 0.8, size * 0.52, g, fade(mix(col, white, 0.08 * (j % 3)), 0.38 * a));
                 }
+            } else {
+                sprite(kind, 0, x + sway, y, size, 0.25 * sin(time + f) + f, fade(col, (0.42 + 0.25 * near) * a));
             }
         }
     }
 
-    // Leaves on the wind.
-    for i in 0..14 + (26 * power).to_int() {
+    // Small on the road when the song is quiet; close, at both sides, when it opens up.
+    if place == "sky" || place == "autumn" {
+        for s in [0, 1] {
+            let size = h * 0.62;
+            let x = w * (if s == 0 { 0.155 } else { 0.845 }) + sin(time * 0.8 + s) * 9;
+            let ph = step + s * 8;
+            for g in 1..4 { sprite("runner", ph - g * 1.2, x - g * size * 0.10, h * 0.55, size, 0, fade(mix(c0, c3, 0.3), (0.13 - 0.03 * g) * a)); }
+            run(x, h * 0.55, size, ph, dark, c3, green, a);
+        }
+    } else {
+        let y = h * (switch place { "rain" => 0.60, "summer" => 0.66, _ => 0.62 });
+        let size = h * (switch place { "rain" => 0.42, _ => 0.44 });
+        let at = switch place { "rain" => 0.76, "summer" => 0.22, _ => 0.79 };
+        let x = w * (at + 0.015 * sin(time * 0.5));
+        run(x, y, size, step, dark, c3, green, a);
+        if place == "winter" {
+            // His breath.
+            for j in 0..5 {
+                let u = fract(time * 0.72 + j / 5.0);
+                spark(x + size * (0.09 - 0.45 * u), y - size * (0.33 + 0.10 * u), size * (0.03 + 0.10 * u), 1, 0, fade(white, 0.20 * (1 - u) * a), fade(white, 0));
+            }
+        }
+    }
+
+    // The dog, asleep on the boards out of the rain, and awake to none of it.
+    if place == "rain" || place == "summer" {
+        let x = w * (if place == "rain" { 0.145 } else { 0.845 });
+        let y = h * 0.60; let size = h * 0.34;
+        let wood = hex("#7a5236");
+        for j in 0..3 { block(x - size * 0.62, y + size * (0.275 + 0.050 * j), size * 1.24, size * 0.045, 2, fade(mix(wood, white, 0.10 - 0.05 * j), 0.92 * a), fade(mix(wood, hex("#000000"), 0.35), 0.92 * a)); }
+        let coat = hex("#d8904e");
+        sprite("dog", time * 3.2, x, y, size, 0, fade(coat, 0.92 * a));
+        for j in 0..3 {
+            let u = fract(time * 0.28 + j / 3.0);
+            write("z", x + size * (0.42 + 0.12 * u), y - size * (0.05 + 0.35 * u), 15 + 13 * u, fade(white, 0.7 * (1 - u) * u * 3 * a));
+        }
+    }
+
+    // What the wind is carrying.
+    let blown = switch place { "summer" => "nanohana", "winter" => "", "rain" => "", _ => "cosmos" };
+    for i in 0..10 + (26 * power).to_int() {
         let f = i + 0.0;
         let near = hash(f + 0.4);
         let u = fract(hash(f + 2) + time * (0.05 + 0.16 * near) * (0.6 + power));
+        let x = w * (u * 1.16 - 0.08);
         let y = h * (hash(f + 5) * 0.95) + sin(u * 14 + f) * h * 0.06;
-        sprite("leaf", time * 9 + f * 3, w * (u * 1.16 - 0.08), y, h * (0.018 + 0.05 * near), 0.7 * sin(u * 17 + f), fade(if i % 4 == 0 { c3 } else { c0 }, (0.3 + 0.5 * near) * a));
+        if blown == "" {
+            sprite("leaf", time * 9 + f * 3, x, y, h * (0.014 + 0.03 * near), 0.7 * sin(u * 17 + f), fade(mix(c0, c3, near), (0.2 + 0.3 * near) * a));
+        } else {
+            let sort = if i % 3 == 0 { "leaf" } else { blown };
+            sprite(sort, if i % 3 == 0 { time * 9 + f * 3 } else { 0 }, x, y, h * (0.016 + 0.045 * near), time * (0.7 + near) + f, fade(if i % 4 == 0 { c3 } else if i % 2 == 0 { c0 } else { hex(if place == "summer" { "#ffe25a" } else { "#ff7ab0" }) }, (0.3 + 0.5 * near) * a));
+        }
     }
 
-    if since_drop < 1.6 {
-        // The goal tape breaking.
-        let u = since_drop / 1.6;
-        for s in [-1.0, 1.0] {
-            let pts = [];
-            for i in 0..16 {
-                let v = i / 15.0;
-                pts.push([w * 0.5 + s * (w * 0.62 * u + v * w * 0.5), h * 0.45 + sin(v * 9 - since_drop * 13) * h * 0.07 * u + v * v * h * 0.10 * u]);
-            }
-            curve(pts, 12, fade(glow(white, 1.6), (1 - u) * 0.9 * k), fade(c0, 0));
-        }
+    if since_drop < 1.5 {
+        // The break of light he runs into.
+        let u = since_drop / 1.5;
+        for r in 0..3 { ring(w * 0.5, h * 0.52, h * (0.1 + 1.1 * u) * (1 - 0.2 * r), 7 * (1 - u) + 1, fade(glow(if r == 1 { c0 } else { c3 }, 1.5), (1 - u) * 0.8 * k)); }
     }
 }
 

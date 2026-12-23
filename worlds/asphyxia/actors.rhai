@@ -1,5 +1,5 @@
-// The moving things in Asphyxia: kagune that lash up out of the left hand's keys, petals from
-// the right hand's, spider lilies that open as the song goes on, and claws when it breaks.
+// The moving things in Asphyxia: petals and roses pressed at the lens like the music video's,
+// and kagune that lash up out of the left hand's keys when the song turns to the anime's side.
 
 fn start() {
     // Lashes: x, height, age, lean.
@@ -8,25 +8,31 @@ fn start() {
 }
 
 fn note() {
+    let wild = place == "kagune" || place == "split" || place == "city";
     if right {
-        emit("petal", x, h - 8, 1 + 2 * k * strength, 0.8 + 0.5 * strength, if rand() < 0.35 || place == "cage" { c3 } else { c0 });
+        emit("petal", x, h - 8, 1 + 2 * k * strength, 0.8 + 0.5 * strength, if rand() < 0.35 { c3 } else { c0 });
         emit("glass", x, h - 6, 2 * k, 0.5, c3);
-    } else {
+    } else if wild {
         if this.lash.len() < 14 {
             this.lash.push(#{ x: x, tall: h * (0.20 + 0.30 * strength), age: 0.0, lean: (if x < w * 0.5 { -1 } else { 1 }) * (0.5 + 0.7 * rand()), seed: rand() * 6 });
         }
         emit("blood", x, h - 6, 7 * k, 0.6 + 0.7 * strength, c0);
+    } else {
+        emit("petal", x, h - 8, 2 * k, 0.7 + 0.6 * strength, mix(c0, c1, rand()));
+        emit("glow", x, h - 6, 5 * k, 0.6 + 0.6 * strength, c0);
     }
 }
 
 fn drop() {
     for i in 0..14 {
         emit("glass", w * (i + 0.5) / 14, h - 6, 9 * k, 1.5, if i % 2 == 0 { c0 } else { c3 });
-        emit("petal", w * (i + 0.5) / 14, h - 6, 4 * k, 1.9, c0);
+        emit("petal", w * (i + 0.5) / 14, h - 6, 5 * k, 1.9, if i % 3 == 0 { c3 } else { c0 });
     }
-    for i in 0..5 { emit("splat", w * (0.08 + 0.84 * rand()), h * (0.12 + 0.6 * rand()), 1, 1, c0); }
     this.cuts = [];
-    for i in 0..4 { this.cuts.push([0.30 + 0.16 * i + 0.05 * rand(), 0.05 * i, 0.22 + 0.1 * rand()]); }
+    if place != "petals" && place != "city" {
+        for i in 0..5 { emit("splat", w * (0.08 + 0.84 * rand()), h * (0.12 + 0.6 * rand()), 1, 1, c0); }
+        for i in 0..4 { this.cuts.push([0.30 + 0.16 * i + 0.05 * rand(), 0.05 * i, 0.22 + 0.1 * rand()]); }
+    }
 }
 
 // A tapering tentacle: a run of short curves, each thinner than the last, ringed like armour.
@@ -57,26 +63,32 @@ fn tentacle(x, y, tall, lean, bend, wide, a, red, pale) {
 
 fn back() {
     let a = k * wipe;
-    if place == "lilies" || place == "cage" {
-        // Lilies open down both sides; in the white room only a few, and pale.
-        let many = if place == "lilies" { 14 } else { 6 };
-        for i in 0..many {
+    if place == "petals" || place == "piano" {
+        // Roses so close to the lens that they run off the edges.
+        let full = place == "petals";
+        for i in 0..if full { 10 } else { 4 } {
             let f = i + 0.0;
-            let near = hash(f + 1.7);
-            let side = if i % 2 == 0 { 0.01 + 0.27 * hash(f + 4) } else { 0.99 - 0.27 * hash(f + 4) };
-            let open = clamp((since_place - 0.25 * f) / 2.2, 0, 1);
-            let size = h * (0.22 + 0.26 * near);
-            let col = if place == "cage" { mix(c3, c0, 0.3 * ping) } else { mix(c0, c3, 0.10 + 0.3 * ping) };
-            sprite("lily", open * 15, w * side + sin(time * 1.3 + f) * 5, h - size * 0.40 + 14 * (1 - near), size, 0.07 * sin(time * 1.1 + f * 1.9), fade(col, (0.45 + 0.45 * near) * a));
+            let left = i % 2 == 0;
+            let near = hash(f + 2.2);
+            let come = clamp((since_place - 0.12 * f) / 1.2, 0, 1);
+            let ease = 1 - (1 - come) * (1 - come);
+            let out = if left { -0.03 + 0.15 * hash(f + 5) } else { 1.03 - 0.15 * hash(f + 5) };
+            let x = w * (out + (if left { -0.18 } else { 0.18 }) * (1 - ease)) + sin(time * 0.6 + f) * 9;
+            let y = h * (0.06 + 0.92 * hash(f + 8)) + cos(time * 0.5 + f * 2) * 8;
+            let size = h * (0.20 + 0.24 * near) * (1 + 0.06 * ping);
+            let col = switch i % 4 { 0 => c0, 1 => c1, 2 => mix(c0, white, 0.45), _ => c3 };
+            sprite("petal", 0, x + size * 0.3, y + size * 0.25, size * 0.8, f + time * 0.1, fade(col, 0.35 * a));
+            sprite("rose", 0, x, y, size, time * (0.05 + 0.05 * near) * (if left { 1 } else { -1 }) + f, fade(col, (0.55 + 0.30 * near) * a));
         }
     }
     // Petals always coming down, faster when the song is stronger.
-    for i in 0..18 + (22 * power).to_int() {
+    let many = switch place { "sky" => 8, "circle" => 6, "city" => 10, _ => 18 };
+    for i in 0..many + (22 * power).to_int() {
         let f = i + 0.0;
         let near = hash(f + 0.6);
         let down = fract(time * (0.05 + 0.07 * near + 0.10 * power) + hash(f + 3));
         let across = fract(hash(f + 7) + time * 0.03 * (1 + near) + 0.03 * sin(time + f));
-        let col = if i % 4 == 0 { c3 } else { c0 };
+        let col = switch i % 5 { 0 => c3, 1 => mix(c0, c1, 0.5), _ => c0 };
         sprite("petal", 0, w * (across * 1.1 - 0.05), h * (down * 1.1 - 0.05), h * (0.022 + 0.05 * near), time * (0.8 + near) + f, fade(col, (0.25 + 0.5 * near) * a));
     }
     // The claws.

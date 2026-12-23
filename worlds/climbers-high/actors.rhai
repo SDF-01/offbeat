@@ -1,5 +1,5 @@
-// The moving things in Climber's High: paper planes, notes and guitar picks thrown off the
-// keys, bars that jump at the piano's edge, and a squadron that loops the loop on a drop.
+// The moving things in Climber's High!: guitars either side of the band, notes and picks thrown
+// off the keys, bars that jump at the piano's edge, and strings that ring across on a drop.
 
 fn start() {
     this.bars = [];
@@ -33,65 +33,56 @@ fn drop() {
     for i in 0..48 { this.bars[i] = 1.0; }
 }
 
-// A plane with its trail. The way it points comes from where it was a moment ago.
-fn fly(x, y, bx, by, size, roll, col, a) {
-    let turn = atan2(y - by, x - bx);
-    let none = fade(col, 0);
-    let tx = x - cos(turn) * size * 0.4; let ty = y - sin(turn) * size * 0.4;
-    line(tx, ty, tx - cos(turn) * size * 2.6, ty - sin(turn) * size * 2.6, size * 0.10, fade(hex("#ffffff"), 0.28 * a), none);
-    sprite("plane", roll, x, y, size, turn, fade(glow(col, 1.2), a));
-}
-
 fn back() {
     let a = k * wipe;
-    // Planes gliding across, each on its own thermal.
-    let many = switch place { "stage" => 4, "pop" => 8, "climb" => 14, _ => 10 };
-    for i in 0..many {
-        let f = i + 0.0;
-        let near = hash(f + 1.1);
-        let size = h * (0.05 + 0.13 * near * near);
-        let col = mix(white, if i % 3 == 0 { c0 } else { c1 }, 0.25 + 0.2 * hash(f + 8));
-        if place == "climb" {
-            // Everything streams outward past us.
-            let u = fract(hash(f + 3) + time * (0.12 + 0.16 * near));
-            let ang = hash(f + 5) * 6.283 + 0.15 * sin(time + f);
-            let r = u * u * w * 0.75;
-            let b = r - 12;
-            fly(w * 0.5 + cos(ang) * r, h * 0.25 + sin(ang) * r * 0.75, w * 0.5 + cos(ang) * b, h * 0.25 + sin(ang) * b * 0.75, h * (0.02 + 0.22 * u * u), time * (6 + 6 * near) + f * 3, col, clamp(u * 4, 0, 1) * 0.9 * a);
-        } else {
-            let way = if i % 2 == 0 { 1.0 } else { -1.0 };
-            let speed = (0.045 + 0.07 * near) * (0.7 + 0.8 * power);
-            let u = fract(hash(f + 3) + time * speed);
-            let x = w * (if way > 0 { u * 1.3 - 0.15 } else { 1.15 - u * 1.3 });
-            let base = h * (0.16 + 0.60 * hash(f + 6));
-            let y = base + sin(u * 11 + f * 2) * h * 0.07;
-            let b = u - 0.004;
-            fly(x, y, x - way * w * 1.3 * 0.004, base + sin(b * 11 + f * 2) * h * 0.07, size, 5 * sin(time * 1.3 + f) + 4, col, (0.55 + 0.4 * near) * a);
+    let indoors = place == "haze" || place == "hall" || place == "film";
+    // Two guitars, leaning with the beat, one at each side.
+    if indoors {
+        let come = clamp(since_place / 0.7, 0, 1);
+        let ease = 1 - (1 - come) * (1 - come) * (1 - come);
+        for s in [-1.0, 1.0] {
+            let size = h * (0.60 + 0.03 * ping);
+            let x = w * (0.5 + s * (0.415 + 0.25 * (1 - ease)));
+            let y = h * 0.50 - abs(sin(beat * PI)) * 10;
+            let turn = 0.16 * sin(time * 2.3 + s) + (if s > 0 { -0.75 } else { 0.05 });
+            let col = if s < 0 { c0 } else { c1 };
+            sprite("guitar", 0, x, y, size, turn, fade(mix(col, hex("#000000"), 0.25 - 0.2 * ping), 0.80 * a));
         }
-    }
-    // On a drop, five in formation loop the loop.
-    if since_drop < 3.2 {
-        let u = since_drop / 3.2;
-        for i in 0..5 {
-            let lag = u - 0.022 * abs(i - 2.0);
-            if lag > 0.004 {
-                let rr = h * (0.27 + 0.045 * (i - 2));
-                let place_at = |v| {
-                    let turn = clamp((v - 0.28) / 0.44, 0, 1) * 6.283;
-                    [w * (v * 1.5 - 0.25) + sin(turn) * rr, h * 0.62 - (1 - cos(turn)) * rr]
-                };
-                let p = place_at.call(lag); let b = place_at.call(lag - 0.004);
-                fly(p[0], p[1], b[0], b[1], h * 0.13, 4, switch i { 2 => white, 1 => c1, 3 => c1, _ => c0 }, 0.98 * k);
-            }
-        }
-    }
-    if place == "stage" || place == "pop" {
         // Big notes hanging in the lights, bouncing on the beat.
         for i in 0..6 {
             let f = i + 0.0;
-            let x = w * (if i % 2 == 0 { 0.05 + 0.17 * hash(f + 2) } else { 0.95 - 0.17 * hash(f + 2) });
+            let x = w * (if i % 2 == 0 { 0.03 + 0.24 * hash(f + 2) } else { 0.97 - 0.24 * hash(f + 2) });
             let hop = abs(sin((beat + hash(f)) * PI));
-            sprite(if i % 3 == 0 { "beam" } else { "quaver" }, 0, x, h * (0.25 + 0.42 * hash(f + 5)) - hop * 16, h * (0.10 + 0.07 * hash(f + 7)), 0.16 * sin(time * 1.6 + f), fade(glow(if i % 2 == 0 { c0 } else { c1 }, 1.3 + ping), 0.7 * a));
+            sprite(if i % 3 == 0 { "beam" } else { "quaver" }, 0, x, h * (0.10 + 0.40 * hash(f + 5)) - hop * 16, h * (0.06 + 0.06 * hash(f + 7)), 0.16 * sin(time * 1.6 + f), fade(glow(if i % 2 == 0 { c0 } else { c1 }, 1.2 + ping), 0.6 * a));
+        }
+    } else {
+        // Out of doors: notes and picks carried off on the wind.
+        for i in 0..12 + (10 * power).to_int() {
+            let f = i + 0.0;
+            let near = hash(f + 1.1);
+            let u = fract(hash(f + 3) + time * (0.04 + 0.07 * near) * (0.7 + power));
+            let y = h * (0.10 + 0.70 * hash(f + 6)) - u * h * 0.12 + sin(u * 11 + f * 2) * h * 0.05;
+            let col = switch i % 3 { 0 => white, 1 => hex("#ff4a68"), _ => mix(c0, white, 0.55) };
+            let name = switch i % 4 { 0 => "pick", 1 => "beam", _ => "quaver" };
+            sprite(name, 0, w * (u * 1.2 - 0.1), y, h * (0.025 + 0.055 * near), if i % 4 == 0 { time * (1 + near) + f } else { 0.3 * sin(u * 13 + f) }, fade(col, (0.35 + 0.5 * near) * a));
+        }
+    }
+    // On a drop, six strings are struck right across the stage and ring out.
+    if since_drop < 2.2 {
+        let left = 1 - since_drop / 2.2;
+        for s in 0..6 {
+            let t = since_drop - s * 0.035;
+            if t > 0 {
+                let pts = [];
+                let y0 = h * (0.24 + 0.075 * s);
+                for i in 0..49 {
+                    let u = i / 48.0;
+                    pts.push([w * u, y0 + (u - 0.5) * h * 0.12 + sin(u * PI * (3 + s)) * sin(time * (34 + 5 * s)) * h * 0.028 * exp(-t * 1.6)]);
+                }
+                let col = switch s % 3 { 0 => c0, 1 => c1, _ => c3 };
+                curve(pts, 9, fade(col, 0.25 * left * k), fade(col, 0));
+                curve(pts, 2.6 - 0.25 * s, fade(glow(mix(col, white, 0.5), 1.8), left * k), fade(col, 0));
+            }
         }
     }
 }

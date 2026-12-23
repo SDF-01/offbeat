@@ -18,6 +18,16 @@ def into(world):
     os.makedirs(os.path.join(story_art.WORLDS, world, "art"), exist_ok=True)
 
 
+class Ink(Pic):
+    """A pen that covers what is under it, so a dark mark can be made on a light shape."""
+
+    def _over(self, draw):
+        layer = story_art.Image.new("L", self.a.size, 0)
+        draw(story_art.ImageDraw.Draw(layer))
+        mask = layer.point(lambda v: 255 if v else 0)
+        self.a.paste(layer, (0, 0), mask)
+
+
 def curve(p0, p1, p2, p3, n=24):
     """A cubic Bezier as points."""
     out = []
@@ -42,38 +52,21 @@ def taper(p, pts, w0, w1, v=255):
 
 
 # --- Asphyxia -------------------------------------------------------------------------------
-def lily(f):
-    """A red spider lily opening: thin petals that curl right back, and long stamens."""
-    p, u = Pic(), (f + 1) / N
-    o = 1 - (1 - u) ** 2
-    cx, cy = 0.5, 0.56
-    for i in range(12):
-        # Each petal leaves the heart steeply, then rolls outward and back on itself.
-        side = (i - 5.5) / 5.5
-        way = 1 if side > 0 else -1
-        a = -math.pi / 2 + side * (0.25 + 0.95 * o)
-        own = random.Random(i * 7 + 2).random()
-        ln, curl = (0.17 + 0.30 * o) * (0.72 + 0.42 * own), way * o * (3.0 + 2.2 * ((i * 5) % 12) / 12)
-        x, y, pts = cx, cy, [(cx, cy)]
-        for k in range(30):
-            s = (k + 0.5) / 30
-            b = a + curl * s ** 2.3
-            x, y = x + ln / 30 * math.cos(b), y + ln / 30 * math.sin(b)
-            pts.append((x, y))
-        taper(p, pts[:16], 0.010, 0.030, 135)
-        taper(p, pts[15:], 0.030, 0.004, 185)
-        p.line(pts, 0.003, 255)
-    for i in range(14):
-        side = (i - 6.5) / 6.5
-        ln = 0.42 * o * (0.8 + 0.2 * math.cos(i * 2.1))
-        a = -math.pi / 2 + side * 1.35 * (0.3 + 0.7 * o)
-        end = (cx + math.cos(a) * ln, cy + math.sin(a) * ln * 0.85 - 0.05 * o * abs(side))
-        pts = curve((cx, cy), (cx + math.cos(a) * ln * 0.6, cy + math.sin(a) * ln * 0.3), (cx + math.cos(a) * ln * 0.95, cy + math.sin(a) * ln * 0.6), end)
-        p.line(pts, 0.0035, 220)
-        if o > 0.4:
-            p.dot(end[0], end[1], 0.008, 255)
-    taper(p, curve((cx, cy), (cx + 0.01, 0.7), (cx - 0.015, 0.85), (cx, 0.99)), 0.014, 0.010, 130)
-    p.save(f"lily_{f:02d}", 0.6)
+def rose():
+    """A full rose from above: petals wrapped round and round, each with a lit lip."""
+    p = Ink()
+    for ring, (far, many) in enumerate(((0.40, 7), (0.31, 6), (0.22, 5), (0.14, 4), (0.075, 3))):
+        for i in range(many):
+            a = TAU * (i / many + 0.13 * ring)
+            wide = TAU / many * 0.72
+            out = [(0.5 + far * (1.0 + 0.10 * math.cos(3 * s)) * math.cos(a + s * wide), 0.5 + far * (1.0 + 0.10 * math.cos(3 * s)) * math.sin(a + s * wide)) for s in [k / 10 for k in range(-10, 11)]]
+            back = [(0.5 + far * 0.45 * math.cos(a + s * wide), 0.5 + far * 0.45 * math.sin(a + s * wide)) for s in [k / 10 for k in range(10, -11, -1)]]
+            p.poly(out + back, 95 + 22 * ring + 14 * (i % 2))
+            inner = [(0.5 + (x - 0.5) * 0.86, 0.5 + (y - 0.5) * 0.86) for x, y in out]
+            p.poly(inner + back, 62 + 22 * ring + 10 * (i % 2))
+            p.line(out, 0.007, 235)
+    p.dot(0.5, 0.5, 0.030, 150)
+    p.save("rose", 0.5)
 
 
 def blot(f):
@@ -95,32 +88,27 @@ def blot(f):
 
 
 def petal():
-    p = Pic()
-    pts = curve((0.12, 0.62), (0.35, 0.25), (0.7, 0.25), (0.88, 0.55))
-    taper(p, pts[:13], 0.02, 0.20, 170)
-    taper(p, pts[12:], 0.20, 0.01, 200)
-    p.line(pts, 0.008, 255)
-    p.save("petal", 0.5)
+    """A rose petal: broad, cupped, its lip turned over and catching the light."""
+    p = Ink()
+    rim = curve((0.10, 0.56), (0.18, 0.20), (0.62, 0.08), (0.84, 0.26)) + curve((0.84, 0.26), (0.98, 0.44), (0.90, 0.74), (0.66, 0.82)) + curve((0.66, 0.82), (0.42, 0.90), (0.16, 0.80), (0.10, 0.56))
+    p.poly(rim, 135)
+    p.poly([(0.14 + (x - 0.10) * 0.80, 0.55 + (y - 0.55) * 0.72) for x, y in rim], 185)
+    for k in range(-3, 4):
+        p.line(curve((0.15, 0.56), (0.35, 0.54 + 0.05 * k), (0.55, 0.52 + 0.07 * k), (0.72, 0.50 + 0.085 * k)), 0.004, 120)
+    p.poly(curve((0.62, 0.12), (0.92, 0.20), (0.98, 0.62), (0.66, 0.82)) + curve((0.66, 0.82), (0.86, 0.62), (0.84, 0.32), (0.62, 0.12)), 240)
+    p.save("petal", 0.4)
 
 
 # --- Dream Lantern --------------------------------------------------------------------------
-def lantern():
+def blossom():
+    """One petal off a tree, with the notch in its tip."""
     p = Pic()
-    for i in range(24):
-        y0, y1 = 0.2 + 0.56 * i / 24, 0.2 + 0.56 * (i + 1) / 24
-        w = [0.14 + 0.13 * math.sin(math.pi * (y - 0.2) / 0.56) ** 0.6 for y in (y0, y1)]
-        v = 90 + 130 * (i / 24) ** 1.5
-        p.poly([(0.5 - w[0], y0), (0.5 + w[0], y0), (0.5 + w[1], y1 + 0.003), (0.5 - w[1], y1 + 0.003)], v)
-    for i in range(1, 9):
-        y = 0.2 + 0.56 * i / 9
-        w = 0.14 + 0.13 * math.sin(math.pi * (y - 0.2) / 0.56) ** 0.6
-        p.line([(0.5 + w * k / 10, y + 0.018 * (1 - (k / 10) ** 2)) for k in range(-10, 11)], 0.006, 245)
-    for y, w in ((0.185, 0.15), (0.775, 0.15)):
-        p.poly([(0.5 - w, y - 0.018), (0.5 + w, y - 0.018), (0.5 + w, y + 0.018), (0.5 - w, y + 0.018)], 255)
-    p.line([(0.5, 0.17), (0.5, 0.07)], 0.008, 220)
-    for i in range(5):
-        p.line([(0.46 + 0.02 * i, 0.80), (0.45 + 0.025 * i, 0.93)], 0.006, 200)
-    p.save("lantern", 0.6)
+    rim = curve((0.14, 0.5), (0.30, 0.18), (0.72, 0.16), (0.88, 0.40)) + [(0.80, 0.50)] + curve((0.88, 0.60), (0.72, 0.84), (0.30, 0.82), (0.14, 0.5))
+    p.poly(rim, 190)
+    for k in range(-3, 4):
+        p.line([(0.20, 0.5), (0.5, 0.5 + 0.055 * k), (0.78, 0.5 + 0.075 * k)], 0.004, 235)
+    p.line(rim, 0.008, 255)
+    p.save("blossom", 0.5)
 
 
 def knot():
@@ -144,22 +132,30 @@ def knot():
 
 
 # --- Climber's High -------------------------------------------------------------------------
-def plane(f):
-    """A paper plane flying right, rolling once."""
-    p, r = Pic(), TAU * f / N
-    pts3 = {"nose": (0.44, 0, 0), "l": (-0.34, 0.30, 0.03), "r": (-0.34, -0.30, 0.03), "keel": (-0.32, 0, -0.14), "in_l": (-0.36, 0.05, 0.03), "in_r": (-0.36, -0.05, 0.03)}
+def guitar():
+    """An electric guitar, neck up to the right."""
+    p = Ink()
+    a = -0.86
 
-    def at(n):
-        x, y, z = pts3[n]
-        y, z = y * math.cos(r) - z * math.sin(r), y * math.sin(r) + z * math.cos(r)
-        return 0.5 + x * 0.98 + y * 0.10, 0.5 - z * 0.92 - y * 0.42
-    for a, b, v in (("in_l", "keel", 110), ("in_r", "keel", 140), ("l", "in_l", 215), ("r", "in_r", 175)):
-        p.poly([at("nose"), at(a), at(b)], v)
-    for a in ("l", "r", "keel", "in_l", "in_r"):
-        p.line([at("nose"), at(a)], 0.006, 255)
-    for a, b in (("l", "in_l"), ("r", "in_r"), ("in_l", "keel"), ("in_r", "keel")):
-        p.line([at(a), at(b)], 0.006, 255)
-    p.save(f"plane_{f:02d}", 0.35)
+    def at(x, y):
+        return (0.36 + x * math.cos(a) - y * math.sin(a), 0.66 + x * math.sin(a) + y * math.cos(a))
+    body = curve((-0.24, 0.0), (-0.24, 0.20), (-0.08, 0.20), (0.0, 0.12)) + curve((0.0, 0.12), (0.04, 0.10), (0.10, 0.20), (0.17, 0.155)) + curve((0.17, 0.155), (0.17, 0.10), (0.09, 0.06), (0.10, 0.03)) + curve((0.10, -0.03), (0.09, -0.06), (0.14, -0.09), (0.15, -0.125)) + curve((0.15, -0.125), (0.08, -0.16), (0.04, -0.10), (0.0, -0.12)) + curve((0.0, -0.12), (-0.08, -0.20), (-0.24, -0.20), (-0.24, 0.0))
+    p.poly([at(*q) for q in body], 150)
+    p.line([at(*q) for q in body], 0.012, 255)
+    guard = [(-0.12, 0.05), (0.0, 0.085), (0.09, 0.06), (0.09, -0.05), (0.0, -0.085), (-0.10, -0.06)]
+    p.poly([at(*q) for q in guard], 225)
+    p.poly([at(*q) for q in ((0.06, 0.020), (0.56, 0.015), (0.56, -0.015), (0.06, -0.020))], 235)
+    p.poly([at(*q) for q in ((0.55, 0.018), (0.60, 0.042), (0.70, 0.030), (0.70, -0.020), (0.55, -0.018))], 255)
+    for i in range(6):
+        p.dot(*at(0.59 + 0.018 * i, 0.052), 0.008, 255)
+    for i in range(11):
+        x = 0.13 + 0.42 * (1 - 0.84 ** i) / (1 - 0.84 ** 11)
+        p.line([at(0.68 - x, 0.016), at(0.68 - x, -0.016)], 0.004, 110)
+    for x in (-0.085, -0.02, 0.045):
+        p.line([at(x, 0.034), at(x, -0.034)], 0.020, 70)
+    for x, y in ((-0.13, -0.09), (-0.08, -0.115)):
+        p.dot(*at(x, y), 0.014, 255)
+    p.save("guitar", 0.5)
 
 
 def quaver(double=False):
@@ -186,8 +182,8 @@ def pick():
 
 
 # --- Run with the Wind ----------------------------------------------------------------------
-def runner(f):
-    """A long-distance runner in silhouette, facing right, one full stride."""
+def runner(f, jersey=False):
+    """A long-distance runner in silhouette, facing right, one full stride; or only his jersey."""
     p, ph = Pic(), f / N
 
     def key(vals, t):
@@ -206,6 +202,8 @@ def runner(f):
         for ln, ang, w0, w1 in parts:
             a = math.radians(ang)
             x1, y1 = x + ln * math.sin(a), y + ln * math.cos(a)
+            if jersey and w0 != 0.044:
+                break
             taper(p, [(x, y), ((x + x1) / 2, (y + y1) / 2), (x1, y1)], w0 * w, w1 * w, v)
             p.dot(x, y, w0 * w / 2, v)
             p.dot(x1, y1, w1 * w / 2, v)
@@ -224,6 +222,10 @@ def runner(f):
             limb(sx, sy, [(0.115, ar, 0.042, 0.034), (0.105, ar + 92, 0.032, 0.024)], 1, v)
     taper(p, [(hx, hy + 0.015), (hx + 0.022, hy - 0.11), (sx, sy)], 0.088, 0.105, 255)
     p.dot(sx, sy, 0.045, 255)
+    if jersey:
+        limb(sx, sy + 0.01, [(0.090, key(arm, ph), 0.044, 0.042)], 1, 255)
+        p.save(f"jersey_{f:02d}", 0.05)
+        return p.a
     p.line([(sx, sy), (sx + 0.022, sy - 0.07)], 0.036, 255)
     p.dot(sx + 0.034, sy - 0.108, 0.050, 255)
     p.poly([(sx + 0.075, sy - 0.135), (sx + 0.03, sy - 0.172), (sx - 0.02, sy - 0.150), (sx - 0.030, sy - 0.085), (sx + 0.02, sy - 0.07)], 255)
@@ -231,10 +233,56 @@ def runner(f):
         taper(p, [(sx + 0.02, sy - 0.140 + 0.018 * i), (sx - 0.040, sy - 0.142 + 0.020 * i + 0.006 * math.sin(TAU * ph * 2 + i))], 0.034, 0.006, 255)
     ar = key(arm, ph)
     limb(sx, sy + 0.01, [(0.120, ar, 0.044, 0.034), (0.110, ar + 95, 0.032, 0.024)], 1, 255)
-    # The relay sash, shoulder to hip, its end streaming behind.
-    tail = [(hx - 0.045 - 0.20 * s, hy - 0.03 + 0.05 * s + 0.030 * s * math.sin(9 * s - TAU * ph * 2)) for s in [i / 16 for i in range(17)]]
-    taper(p, tail, 0.022, 0.012, 200)
+    # Clear the jersey's place, so its own colour shows there.
+    only = runner(f, True)
+    p.a = story_art.Image.composite(story_art.Image.new("L", p.a.size, 0), p.a, only)
     p.save(f"runner_{f:02d}", 0.12)
+
+
+def flower(name, petals, notch, wide, heart):
+    p = Ink()
+    for i in range(petals):
+        a = TAU * i / petals
+
+        def at(r, s):
+            return (0.5 + r * math.cos(a) - s * math.sin(a), 0.5 + r * math.sin(a) + s * math.cos(a))
+        rim = [at(0.05, 0.0)] + [at(0.10 + 0.34 * k / 12, wide * math.sin(math.pi * min(1, 0.15 + 0.62 * k / 12))) for k in range(13)]
+        tip = [at(0.44 + 0.03 * (1 - (k / 3 - 1) ** 2) + notch * (1 if k % 2 else -1), wide * 0.68 * (1 - k / 3)) for k in range(1, 6)]
+        low = [at(0.10 + 0.34 * k / 12, -wide * math.sin(math.pi * min(1, 0.15 + 0.62 * k / 12))) for k in range(12, -1, -1)]
+        p.poly(rim + tip + low, 165 + 35 * (i % 2))
+        for k in (-1, 0, 1):
+            p.line([at(0.10, 0), at(0.28, wide * 0.40 * k), at(0.41, wide * 0.55 * k)], 0.004, 105)
+        p.line(rim + tip + low, 0.007, 245)
+    p.dot(0.5, 0.5, heart, 255)
+    for i in range(12):
+        p.dot(0.5 + heart * 0.75 * math.cos(TAU * i / 12), 0.5 + heart * 0.75 * math.sin(TAU * i / 12), 0.009, 120)
+    p.save(name, 0.4)
+
+
+def dog(f):
+    """A curly-tailed dog asleep on the boards, breathing: chin on its paws, one ear twitching."""
+    p, ph = Ink(), TAU * f / 8
+    up = 0.012 * math.sin(ph)
+    # Tail, rolled over the back; then the body, the haunch and the legs.
+    p.line([(0.20 + 0.095 * (1 - i / 34) * math.cos(-1.2 - i * 0.20), 0.50 + 0.095 * (1 - i / 34) * math.sin(-1.2 - i * 0.20)) for i in range(26)], 0.060, 205)
+    p.poly(curve((0.13, 0.76), (0.10, 0.50 - up), (0.34, 0.46 - up * 1.6), (0.50, 0.50 - up)) + curve((0.50, 0.50 - up), (0.66, 0.50), (0.72, 0.62), (0.70, 0.77)), 185)
+    p.poly([(0.25 + 0.125 * math.cos(TAU * i / 40), 0.665 + 0.110 * math.sin(TAU * i / 40)) for i in range(40)], 215)
+    p.line([(0.22, 0.765), (0.42, 0.768)], 0.050, 235)
+    p.line([(0.60, 0.762), (0.93, 0.766)], 0.050, 235)
+    # Head.
+    hy = 0.635 + up * 0.4
+    p.poly([(0.735 + 0.115 * math.cos(TAU * i / 40), hy + 0.100 * math.sin(TAU * i / 40)) for i in range(40)], 230)
+    p.poly(curve((0.78, hy - 0.03), (0.86, hy - 0.02), (0.93, hy + 0.02), (0.925, hy + 0.065)) + curve((0.925, hy + 0.065), (0.88, hy + 0.10), (0.80, hy + 0.10), (0.76, hy + 0.09)), 250)
+    twitch = 0.014 * max(0, math.sin(ph * 2 + 1)) ** 4
+    for x, v in ((0.665, 205), (0.755, 245)):
+        p.poly([(x - 0.045, hy - 0.060), (x + 0.005 - twitch, hy - 0.170), (x + 0.050, hy - 0.070)], v)
+        p.poly([(x - 0.018, hy - 0.075), (x + 0.005 - twitch, hy - 0.135), (x + 0.026, hy - 0.080)], 120)
+    p.line([(0.775 + 0.010 * k, hy + 0.002 + 0.0035 * (4 - (k - 2) ** 2)) for k in range(5)], 0.009, 15)
+    p.dot(0.922, hy + 0.034, 0.017, 15)
+    p.line([(0.915, hy + 0.066), (0.865, hy + 0.074)], 0.006, 60)
+    for a, b in (((0.36, 0.70), (0.375, 0.60)), ((0.60, 0.74), (0.625, 0.66))):
+        p.line([a, b], 0.007, 120)
+    p.save(f"dog_{f:02d}", 0.0)
 
 
 def leaf(f):
@@ -277,6 +325,18 @@ def canary(f):
     p.save(f"canary_{f:02d}", 0.45)
 
 
+def drifter():
+    """A small Unknown: a smooth bead with two blades and one eye."""
+    p = Ink()
+    for s in (-1, 1):
+        p.poly(curve((0.5, 0.5 + s * 0.05), (0.62, 0.5 + s * 0.20), (0.80, 0.5 + s * 0.34), (0.95, 0.5 + s * 0.38)) + curve((0.95, 0.5 + s * 0.38), (0.80, 0.5 + s * 0.22), (0.74, 0.5 + s * 0.08), (0.62, 0.5)), 175)
+    p.poly([(0.44 + 0.22 * math.cos(a), 0.5 + 0.17 * math.sin(a)) for a in [TAU * i / 50 for i in range(50)]], 225)
+    p.poly([(0.42 + 0.17 * math.cos(a), 0.46 + 0.10 * math.sin(a)) for a in [TAU * i / 50 for i in range(50)]], 255)
+    p.line([(0.60, 0.40), (0.66, 0.50), (0.60, 0.60)], 0.010, 90)
+    p.dot(0.36, 0.5, 0.075, 20)
+    p.save("drifter", 0.4)
+
+
 def feather(f):
     p, r = Pic(), TAU * f / 8
     b = 0.10 * math.sin(r)
@@ -310,25 +370,22 @@ def clef():
 
 if __name__ == "__main__":
     into("asphyxia")
-    for i in range(N):
-        lily(i)
     for i in range(8):
         blot(i)
-    petal()
+    petal(), rose()
     into("dream-lantern")
-    lantern(), knot()
+    blossom(), knot()
     into("climbers-high")
-    for i in range(N):
-        plane(i)
-    quaver(), quaver(True), pick()
+    guitar(), quaver(), quaver(True), pick()
     into("run-with-the-wind")
     for i in range(N):
         runner(i)
     for i in range(8):
-        leaf(i)
+        leaf(i), dog(i)
+    flower("cosmos", 8, 0.018, 0.125, 0.055), flower("hydrangea", 4, 0.0, 0.20, 0.028), flower("nanohana", 5, 0.012, 0.15, 0.075)
     into("canarias-song")
     for i in range(N):
         canary(i)
     for i in range(8):
         feather(i)
-    quaver(), clef()
+    quaver(), clef(), drifter(), petal()

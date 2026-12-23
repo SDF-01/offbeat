@@ -4,24 +4,24 @@
   "length": 87.64,
   "own_hits": true,
   "places": {
-    "sky": { "scene": 10, "colors": ["#4aa8ff", "#7fe0ff", "#0c2f78", "#ffffff"], "name": "青空", "stamp": "青空" },
-    "roof": { "scene": 11, "colors": ["#ff7a48", "#c85aa8", "#241446", "#ffe08a"], "name": "放課後", "stamp": "放課後" },
-    "stage": { "scene": 12, "colors": ["#ff3d9a", "#28d8ff", "#0c0824", "#fff2b0"], "name": "開演", "stamp": "開演" },
-    "climb": { "scene": 13, "colors": ["#38a0ff", "#9af0ff", "#0a2a80", "#ffffff"], "name": "頂へ", "stamp": "風夏", "spin": 0.012 },
-    "pop": { "scene": 14, "colors": ["#ff2f88", "#ffd21f", "#1a0f5c", "#ffffff"], "name": "全力", "stamp": "全力" }
+    "haze": { "scene": 10, "colors": ["#1fb8b0", "#7ff0e0", "#04181e", "#f0fffa"], "name": "開演", "stamp": "開演" },
+    "sky": { "scene": 11, "colors": ["#4aa8ff", "#7fe0ff", "#0c3a90", "#ffffff"], "name": "青空", "stamp": "風夏" },
+    "roof": { "scene": 12, "colors": ["#5ab4f0", "#7fd0f8", "#10407e", "#ffffff"], "name": "屋上", "stamp": "屋上" },
+    "hall": { "scene": 13, "colors": ["#b04aff", "#3a6cff", "#0c0624", "#f4e8ff"], "name": "満員", "stamp": "最高" },
+    "film": { "scene": 14, "colors": ["#ff5a1f", "#ffb03a", "#1a0804", "#fff0c8"], "name": "衝動", "stamp": "衝動" }
   },
   "sections": [
-    { "at": 0, "place": "sky", "power": 0.5 },
+    { "at": 0, "place": "haze", "power": 0.6 },
     { "at": 5.39, "place": "sky", "power": 0.8 },
     { "at": 17.53, "place": "roof", "power": 0.45 },
     { "at": 28.31, "place": "roof", "power": 0.6 },
-    { "at": 33.71, "place": "climb", "power": 0.8 },
-    { "at": 39.1, "place": "stage", "power": 1, "drop": true },
-    { "at": 59.33, "place": "climb", "power": 0.9 },
-    { "at": 60.67, "place": "pop", "power": 1, "drop": true },
-    { "at": 75.51, "place": "stage", "power": 1 }
+    { "at": 33.71, "place": "sky", "power": 0.8 },
+    { "at": 39.1, "place": "hall", "power": 1, "drop": true },
+    { "at": 59.33, "place": "film", "power": 0.8 },
+    { "at": 60.67, "place": "film", "power": 1, "drop": true },
+    { "at": 75.51, "place": "hall", "power": 1 }
   ],
-  "art": { "plane": 16, "quaver": 1, "beam": 1, "pick": 1 },
+  "art": { "guitar": 1, "quaver": 1, "beam": 1, "pick": 1 },
   "particles": {
     "quaver": { "look": "sprite", "art": "quaver", "scatter": 10, "vx": [-120, 120], "vy": [-620, -300], "life": [0.7, 1.4], "size": [24, 54], "grow": [0.7, 1.1], "spin": [-1.2, 1.2], "drag": [1, 1.2], "gravity": 240, "opacity": 0.9 },
     "beam": { "look": "sprite", "art": "beam", "scatter": 10, "vx": [-120, 120], "vy": [-620, -300], "life": [0.7, 1.4], "size": [26, 58], "grow": [0.7, 1.1], "spin": [-1, 1], "drag": [1, 1.2], "gravity": 240, "opacity": 0.9 },

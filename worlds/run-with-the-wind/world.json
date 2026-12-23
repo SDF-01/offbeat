@@ -4,25 +4,27 @@
   "length": 94.33,
   "own_hits": true,
   "places": {
-    "dawn": { "scene": 10, "colors": ["#ff9a5c", "#6a8ad8", "#141a40", "#fff0c4"], "name": "夜明け", "stamp": "夜明け" },
-    "road": { "scene": 11, "colors": ["#7fd070", "#6fb8f0", "#123058", "#ffffff"], "name": "箱根路", "stamp": "箱根路" },
-    "wind": { "scene": 12, "colors": ["#5fe0a8", "#58b8ff", "#0a2a4c", "#f4fff0"], "name": "疾風", "stamp": "風が強く" },
-    "night": { "scene": 13, "colors": ["#ffb060", "#5a7cff", "#080c28", "#eef4ff"], "name": "星空", "stamp": "星空" },
-    "finish": { "scene": 14, "colors": ["#ffa040", "#40b0ff", "#3a1a30", "#fff6d8"], "name": "頂点", "stamp": "頂点" }
+    "rain": { "scene": 10, "colors": ["#a58be0", "#6f96a2", "#0f1d22", "#d8eef0"], "name": "梅雨", "stamp": "梅雨" },
+    "summer": { "scene": 11, "colors": ["#ffd93a", "#3fa0ff", "#0c3a8a", "#ffffff"], "name": "夏", "stamp": "夏" },
+    "autumn": { "scene": 12, "colors": ["#ff8a2a", "#ff6a7a", "#4a1424", "#ffe9a0"], "name": "秋", "stamp": "風が強く" },
+    "winter": { "scene": 13, "colors": ["#8fa4e8", "#3a4a90", "#0a0e2a", "#e8f0ff"], "name": "冬", "stamp": "冬" },
+    "sky": { "scene": 14, "colors": ["#ff9ad0", "#6a6ae8", "#10164a", "#fff0f0"], "name": "夜明け", "stamp": "頂点" }
   },
   "sections": [
-    { "at": 0, "place": "dawn", "power": 0.25 },
-    { "at": 10.21, "place": "road", "power": 0.5 },
-    { "at": 30.0, "place": "wind", "power": 0.9, "drop": true },
-    { "at": 49.79, "place": "night", "power": 0.45 },
-    { "at": 69.59, "place": "finish", "power": 1, "drop": true },
-    { "at": 89.38, "place": "dawn", "power": 0.35 }
+    { "at": 0, "place": "rain", "power": 0.25 },
+    { "at": 10.21, "place": "summer", "power": 0.5 },
+    { "at": 30.0, "place": "autumn", "power": 0.9, "drop": true },
+    { "at": 49.79, "place": "winter", "power": 0.45 },
+    { "at": 69.59, "place": "sky", "power": 1, "drop": true },
+    { "at": 89.38, "place": "rain", "power": 0.35 }
   ],
-  "art": { "runner": 16, "leaf": 8 },
+  "art": { "runner": 16, "jersey": 16, "dog": 8, "leaf": 8, "cosmos": 1, "hydrangea": 1, "nanohana": 1 },
   "particles": {
-    "leaf": { "look": "sprite", "art": "leaf", "frames": [0, 23], "scatter": 16, "vx": [-40, 240], "vy": [-380, -120], "life": [0.9, 2.2], "size": [16, 40], "spin": [-4, 4], "drag": [0.8, 1.1], "wind": 460, "fall": 60, "wobble": [220, 5], "opacity": 0.9 },
-    "dust": { "look": "spark", "scatter": 20, "vx": [-200, -20], "vy": [-120, -20], "life": [0.4, 1.0], "size": [3, 8], "grow": [0.8, 2], "drag": [2, 2], "opacity": 0.5 },
     "stride": { "look": "spark", "scatter": 10, "angle": [-2.4, -0.3], "speed": [160, 620], "life": [0.3, 0.8], "size": [2.5, 7], "grow": [1.4, 0.4], "gravity": 420 },
-    "tape": { "look": "sliver", "angle": [-2.8, -0.34], "speed": [200, 980], "life": [1.0, 2.4], "size": [3, 9], "spin": [-10, 10], "drag": [1.2, 1.2], "wind": 300, "fall": 140, "wobble": [260, 6] }
+    "cosmos": { "look": "sprite", "art": "cosmos", "scatter": 16, "vx": [-60, 200], "vy": [-400, -130], "life": [0.9, 2.1], "size": [16, 42], "grow": [0.7, 1.1], "spin": [-3, 3], "drag": [0.8, 1.1], "wind": 300, "fall": 70, "wobble": [200, 5], "opacity": 0.92 },
+    "hydrangea": { "look": "sprite", "art": "hydrangea", "scatter": 16, "vx": [-60, 200], "vy": [-400, -130], "life": [0.9, 2.1], "size": [16, 42], "grow": [0.7, 1.1], "spin": [-3, 3], "drag": [0.8, 1.1], "wind": 300, "fall": 70, "wobble": [200, 5], "opacity": 0.92 },
+    "nanohana": { "look": "sprite", "art": "nanohana", "scatter": 16, "vx": [-60, 200], "vy": [-400, -130], "life": [0.9, 2.1], "size": [16, 42], "grow": [0.7, 1.1], "spin": [-3, 3], "drag": [0.8, 1.1], "wind": 300, "fall": 70, "wobble": [200, 5], "opacity": 0.92 },
+    "splash": { "look": "bubble", "scatter": 10, "angle": [-2.5, -0.64], "speed": [160, 520], "life": [0.3, 0.7], "size": [2.5, 7], "gravity": 1300, "opacity": 0.8 },
+    "flake": { "look": "spark", "scatter": 22, "vx": [-90, 60], "vy": [-300, -60], "life": [0.8, 2.0], "size": [2.5, 7], "drag": [1.2, 1.4], "wind": -40, "fall": 70, "wobble": [140, 4] }
   }
 }

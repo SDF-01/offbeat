@@ -1,5 +1,5 @@
-// The moving things in Dream Lantern: the braided cord drawn across the sky, lanterns, a
-// shooting star for every note of the melody, and two lights that look for each other.
+// The moving things in Dream Lantern: one red cord drawn across the sky, petals, a shooting
+// star for every note of the melody, and two lights that look for each other.
 
 fn start() {
     // Shooting stars: x, y, sideways speed, age.
@@ -23,56 +23,46 @@ fn note() {
 fn drop() {
     for i in 0..16 {
         emit("burst", w * (i + 0.5) / 16, h - 6, 11 * k, 1.1, if i % 3 == 0 { c0 } else if i % 3 == 1 { c1 } else { c3 });
+        emit("blossom", w * (i + 0.5) / 16, h - 6, 3 * k, 1.5, mix(hex("#ffb0c8"), c3, rand()));
     }
 }
 
 fn back() {
     let a = k * wipe;
-    // Lanterns let go into the dusk; over the city they are far away.
-    let many = switch place { "dusk" => 16, "comet" => 10, "starfall" => 6, "city" => 7, _ => 0 };
+    // Petals crossing on the wind.
+    let many = switch place { "musubi" => 16, "day" => 22, "crater" => 12, _ => 7 };
     for i in 0..many {
         let f = i + 0.0;
         let near = hash(f + 2.3);
-        let up = fract(hash(f + 6) + time * (0.012 + 0.022 * near));
-        let side = if i % 2 == 0 { 0.02 + 0.30 * hash(f + 9) } else { 0.98 - 0.30 * hash(f + 9) };
-        let x = w * side + sin(time * 0.5 + f * 2) * 18;
-        let y = h * (1.05 - 1.15 * up);
-        let size = h * (0.05 + 0.15 * near * near);
-        let flick = 0.85 + 0.15 * sin(time * 7 + f * 5) + 0.5 * ping;
-        spark(x, y, size * 0.95, 1, 0, fade(c0, 0.32 * flick * a), fade(c0, 0));
-        sprite("lantern", 0, x, y, size, 0.08 * sin(time * 0.8 + f), fade(glow(mix(c3, c0, 0.35 + 0.3 * hash(f + 3)), 1.15 * flick), (0.55 + 0.4 * near) * a));
+        let u = fract(hash(f + 6) + time * (0.035 + 0.05 * near));
+        let x = w * (u * 1.16 - 0.08);
+        let y = h * (hash(f + 9) * 0.8 + 0.16 * u) + sin(u * 15 + f) * h * 0.045;
+        sprite("blossom", 0, x, y, h * (0.018 + 0.050 * near * near), sin(u * 17 + f) * 1.4 + f, fade(mix(hex("#ff9fbe"), white, 0.2 + 0.5 * hash(f + 1)), (0.35 + 0.5 * near) * a));
     }
 
-    // The cord: three strands that cross and cross again, tied in her bow in the middle.
-    if place != "braid" {
-        let n = 108;
-        let tug = this.tug * 7;
-        let span = w * 1.06;
-        let drawn = clamp(since_place / 2.2, 0, 1);
-        let ys = h * (if place == "city" { 0.17 } else { 0.24 });
-        for s in 0..3 {
-            let col = if s == 0 { hex("#ff4030") } else if s == 1 { hex("#ffb050") } else { hex("#40a0ff") };
-            let core = fade(glow(col, 1.25), 0.62 * a);
-            let soft = fade(col, 0.16 * a);
-            let none = fade(col, 0);
-            let pts = [];
-            for i in 0..(n * drawn).to_int() + 1 {
-                let u = i / 108.0;
-                let wave = sin(u * 5.2 - time * 0.6) * h * 0.055 + sin(u * 11 + time * 0.9) * h * 0.014;
-                let sag = (u - 0.5) * (u - 0.5) * h * 0.55;
-                pts.push([u * span - w * 0.03, ys + wave + sag + sin(u * 84 + s * 2.0944) * (7 + tug * sin(time * 30 + u * 40) * 0.6) + tug * sin(u * PI * 7) * sin(time * 26)]);
-            }
-            if pts.len() > 1 {
-                curve(pts, 15, soft, none);
-                curve(pts, 4.5, core, none);
-            }
+    if place == "musubi" {
+        // The bow she ties it in, at both sides.
+        for s in [0.105, 0.895] {
+            sprite("knot", 0, w * s, h * 0.40, h * (0.26 + 0.04 * ping), 0.09 * sin(time * 0.9 + s * 6), fade(c0, 0.85 * a));
         }
     } else {
-        sprite("knot", 0, w * 0.5, h * 0.42, h * (0.30 + 0.05 * ping), 0.08 * sin(time), fade(glow(c0, 1.3), 0.55 * a));
-        for i in 0..6 {
-            let u = fract(time * 0.13 + i / 6.0);
-            let ang = i * 1.05 + time * 0.12;
-            sprite("knot", 0, w * 0.5 + cos(ang) * w * 0.55 * u, h * 0.42 + sin(ang) * h * 0.75 * u, h * (0.05 + 0.32 * u), ang, fade(if i % 2 == 0 { c0 } else { c1 }, 0.6 * u * a));
+        // One cord, red, drawn right across; it hums when a note is played.
+        let tug = this.tug * 7;
+        let drawn = clamp(since_place / 2.2, 0, 1);
+        let ys = h * (switch place { "day" => 0.15, "crater" => 0.13, _ => 0.22 });
+        let red = hex("#e8202c"); let none = fade(red, 0);
+        let pts = [];
+        for i in 0..(56 * drawn).to_int() + 1 {
+            let u = i / 56.0;
+            let wave = sin(u * 5.2 - time * 0.6) * h * 0.060 + sin(u * 11 + time * 0.9) * h * 0.016;
+            // It curls once over itself near each side.
+            let lp = sin(u * 12.566 - 1.2 + 0.2 * sin(time * 0.4));
+            pts.push([u * w * 1.10 - w * 0.05 + cos(u * 12.566) * w * 0.045, ys + wave + lp * h * 0.055 + tug * sin(u * PI * 7) * sin(time * 26)]);
+        }
+        if pts.len() > 1 {
+            curve(pts, 16, fade(red, 0.16 * a), none);
+            curve(pts, 6.5, fade(mix(red, hex("#5a0010"), 0.35), 0.85 * a), none);
+            curve(pts, 2.6, fade(glow(mix(red, white, 0.25), 1.25), 0.9 * a), none);
         }
     }
 

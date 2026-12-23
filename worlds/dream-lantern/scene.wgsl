@@ -1,6 +1,42 @@
-// Backdrops for Dream Lantern: 10 twilight over the crater lake, 11 the comet above the clouds,
-// 12 the city at first light, 13 inside the braided cord, 14 the night the stars fell.
+// Backdrops for Yumetourou / Dream Lantern, after the opening of the film it was written for:
+// 10 falling on to a sea of cloud, 11 the comet, 12 Tokyo by day, 13 the red cord on pale
+// light, 14 the night the star fell, 15 the green crater.
 // Every note played reaches these through G.hits.
+
+fn keyglow(x: f32, wide: f32, fast: f32) -> f32 {
+    // How much the latest notes near x (0 to 1) are still ringing.
+    var o = 0.0;
+    for (var i = 0; i < 8; i = i + 1) {
+        let h = G.hits[i];
+        o = o + exp(-abs(x - h.x) * wide) * exp(-h.y * fast) * h.z;
+    }
+    return o;
+}
+
+// Heaped summer cloud: how much of it, and how lit.
+fn heap(p: vec2<f32>, t: f32) -> vec2<f32> {
+    let w = vec2<f32>(fbm(p * 1.7 + vec2<f32>(t * 0.02, 0.0)), fbm(p * 1.7 + vec2<f32>(5.0, t * 0.015)));
+    let f = fbm(p + w * 0.9);
+    let g = fbm(p + w * 0.9 + vec2<f32>(0.10, -0.16));
+    return vec2<f32>(f, clamp((f - g) * 3.2 + 0.45, 0.0, 1.0));
+}
+
+// Cumulus standing on a line, towering at both sides where there is room.
+fn cumulus(under: vec3<f32>, q: vec2<f32>, aspect: f32, t: f32, foot: f32) -> vec3<f32> {
+    var col = under;
+    for (var l = 0; l < 3; l = l + 1) {
+        let fl = f32(l);
+        let side = abs(q.x / aspect - 0.5) * 2.0;
+        let tall = (0.12 + 0.10 * fl) + (0.20 + 0.16 * fl) * smoothstep(0.25, 1.0, side);
+        let p = vec2<f32>(q.x * (2.3 - 0.4 * fl) + t * (0.012 + 0.016 * fl) + fl * 9.0, q.y * (3.0 - 0.4 * fl) + fl * 4.0);
+        let h = heap(p, t);
+        let up = (foot + 0.05 * fl - q.y) / tall;
+        let body = smoothstep(0.0, 0.10, h.x - 0.24 - 0.33 * clamp(up, 0.0, 1.6)) * smoothstep(-0.5, 0.0, up + 0.5);
+        let lit = mix(mix(P[2].rgb, P[1].rgb, 0.6) * 1.00, P[3].rgb * 1.04, h.y * (0.6 + 0.4 * clamp(up, 0.0, 1.0)));
+        col = mix(col, lit + P[3].rgb * keyglow(q.x / aspect, 9.0, 2.4) * 0.10 * h.y, body * 0.92);
+    }
+    return col;
+}
 
 fn rings(p: vec2<f32>, aspect: f32, depth: f32) -> vec3<f32> {
     // Rings from the notes on the water. xy: their slope, z: their light.
@@ -57,44 +93,53 @@ fn meteors(q: vec2<f32>, dir: f32, t: f32, many: f32) -> f32 {
     return s;
 }
 
-fn dusk_sky(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
-    let hz = 0.50;
-    let y = clamp(q.y / hz, 0.0, 1.0);
-    // Neither day nor night: violet overhead, burning along the rim.
-    var col = mix(P[2].rgb * 0.8, P[1].rgb * 0.48, smoothstep(0.0, 0.62, y));
-    col = mix(col, P[0].rgb * 0.68, smoothstep(0.50, 0.95, y));
-    col = col + P[3].rgb * exp(-abs(y - 0.97) * 13.0) * exp(-abs(q.x / aspect - 0.5) * 2.6) * (0.55 + 0.4 * ST.z);
-    col = col + vec3<f32>(0.9, 0.93, 1.0) * stars(q, t) * pow(1.0 - y, 1.3) * 1.2;
-    let cl = fbm(vec2<f32>(q.x * 1.2 - t * 0.018, q.y * 7.5));
-    let lit = fbm(vec2<f32>(q.x * 1.2 - t * 0.018, q.y * 7.5 + 0.35));
-    col = mix(col, mix(P[1].rgb * 0.34, P[0].rgb * 0.95, clamp((cl - lit) * 4.0 + y * 0.6, 0.0, 1.0)), smoothstep(0.50, 0.74, cl) * 0.75);
-    return col + comet(q, vec2<f32>(aspect * 0.80 - t * 0.0010, 0.15), normalize(vec2<f32>(0.90, -0.42)), 0.5, t, 0.35) * 0.5;
-}
-
-fn rim(q: vec2<f32>, aspect: f32) -> f32 {
-    // The far wall of the crater, rising toward both sides.
-    let s = abs(q.x / aspect - 0.5) * 2.0;
-    return 0.50 - 0.018 - 0.14 * s * s * s - 0.05 * s * vnoise(vec2<f32>(q.x * 3.0, 2.0)) - 0.012 * vnoise(vec2<f32>(q.x * 16.0, 5.0));
-}
-
-fn lake(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
-    let hz = 0.50;
-    if (q.y < hz) {
-        let sky = dusk_sky(q, aspect, t);
-        let e = rim(q, aspect);
-        let wall = mix(P[2].rgb * 0.55, P[1].rgb * 0.20, clamp((q.y - e) * 7.0, 0.0, 1.0));
-        return mix(sky, wall, smoothstep(e - 0.002, e + 0.002, q.y)) + P[0].rgb * exp(-abs(q.y - e) * 190.0) * 0.30;
+fn falling(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
+    // How the film opens: pieces of a star coming down through the blue on to a sea of cloud.
+    let hz = 0.40;
+    let far = clamp(q.y / hz, 0.0, 1.0);
+    var col = mix(P[2].rgb * 0.9, P[1].rgb * 0.62, far);
+    col = mix(col, P[0].rgb * 0.88, smoothstep(0.70, 1.0, far));
+    col = col + P[3].rgb * stars(q, t) * (1.0 - far) * 0.9;
+    let o = vec2<f32>(aspect * 0.5, hz - 0.01);
+    if (q.y > hz) {
+        // The cloud sea, lit from its far edge.
+        let dy = q.y - hz + 0.012;
+        let z = 0.16 / dy;
+        let p = vec2<f32>((q.x - aspect * 0.5) * z * 1.6, z * 2.2 + t * 0.22);
+        let w = vec2<f32>(fbm(p * 1.3), fbm(p * 1.3 + vec2<f32>(4.0)));
+        let f = fbm(p + w);
+        let g = fbm(p + w + vec2<f32>(0.0, 0.24));
+        let lit = clamp((f - g) * 3.4 + 0.45, 0.0, 1.0);
+        col = mix(P[1].rgb * 0.34 + P[2].rgb * 0.35, mix(P[0].rgb, P[3].rgb, 0.45) * 0.88, lit * (0.40 + 0.6 * exp(-dy * 3.4)));
+        col = mix(P[0].rgb * 0.92, col, clamp(dy * 9.0, 0.0, 1.0));
+        col = col + P[3].rgb * keyglow(q.x / aspect, 9.0, 1.8) * lit * 0.34;
+        col = col + mix(P[0].rgb, P[3].rgb, 0.5) * rings(q, aspect, 2.4).z * 0.16;
     }
-    let dy = q.y - hz;
-    let z = 0.10 / (dy + 0.014);
-    let wp = vec2<f32>((q.x - aspect * 0.5) * z * 3.0, z * 5.0 + t * 0.35);
-    let n = vec2<f32>(fbm(wp) - 0.47, fbm(wp * 1.3 + vec2<f32>(9.0)) - 0.47);
-    let rg = rings(q, aspect, 3.0);
-    let m = vec2<f32>(q.x + n.x * 0.05 + rg.x * 0.05, clamp(hz - dy * 0.95 + n.y * 0.05 + rg.y * 0.05, 0.0, hz));
-    var col = dusk_sky(m, aspect, t);
-    let e = rim(m, aspect);
-    col = mix(col, P[2].rgb * 0.5, smoothstep(e - 0.004, e + 0.004, m.y)) * vec3<f32>(0.62, 0.66, 0.78);
-    return col + mix(P[0].rgb, P[3].rgb, 0.6) * rg.z * 0.8;
+    // The sun just up: a cross of light, tall and thin.
+    let c = q - o;
+    let r = length(c);
+    let K = max(G.world.y, ST.z);
+    col = col + P[3].rgb * (exp(-r * 34.0) * 1.6 + exp(-abs(c.x) * 190.0) * exp(-abs(c.y) * 7.0) * 0.8 + exp(-abs(c.y) * 150.0) * exp(-abs(c.x) * 2.6) * 0.55 + exp(-r * 4.6) * (0.34 + 0.4 * K));
+    col = col + P[0].rgb * exp(-abs(r - 0.10) * 90.0) * 0.12;
+    // The pieces, white hot, all falling the same way.
+    for (var i = 0; i < 16; i = i + 1) {
+        let fi = f32(i);
+        let h = hash(vec2<f32>(fi, 3.0));
+        let k = hash(vec2<f32>(fi, 8.0));
+        let u = t * (0.10 + 0.13 * k) + h;
+        let id = floor(u);
+        let x0 = aspect * (hash(vec2<f32>(fi, id)) * 1.3 - 0.05);
+        let head = vec2<f32>(x0 - 0.16 * fract(u), fract(u) * 0.62 - 0.08);
+        let d = q - head;
+        let dir = normalize(vec2<f32>(0.16, -0.62));
+        let along = dot(d, dir);
+        let off = abs(d.x * dir.y - d.y * dir.x);
+        let len = 0.16 + 0.34 * k;
+        let gone = smoothstep(0.95, 0.75, fract(u));
+        if (along > 0.0) { col = col + mix(P[3].rgb, P[0].rgb, along / len) * exp(-off * (900.0 - 500.0 * k)) * max(1.0 - along / len, 0.0) * gone * (0.65 + 0.4 * k); }
+        col = col + P[3].rgb * exp(-length(d) * 170.0) * gone;
+    }
+    return col;
 }
 
 fn above(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
@@ -140,105 +185,92 @@ fn above(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
     return col;
 }
 
-fn city(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
-    let hz = 0.60;
-    let y = clamp(q.y / hz, 0.0, 1.0);
-    let rise = smoothstep(0.0, 14.0, ST.x);
-    let sun = vec2<f32>(aspect * 0.5, 0.50 - 0.13 * rise);
-    let sd = length(q - sun);
-    var col = mix(P[2].rgb, P[1].rgb * 0.50, y);
-    col = mix(col, P[0].rgb * 0.62, smoothstep(0.35, 1.0, y));
-    let a = atan2(q.y - sun.y, q.x - sun.x);
-    let rays = pow(vnoise(vec2<f32>(a * 7.0 + t * 0.06, 2.0)), 2.0);
-    col = col + P[3].rgb * (smoothstep(0.055, 0.050, sd) * 0.8 + exp(-sd * 5.0) * 0.45 + rays * exp(-sd * 2.0) * (0.25 + 0.4 * ST.z));
-    let cl = fbm(vec2<f32>(q.x * 1.5 + t * 0.03, q.y * 6.0));
-    col = mix(col, mix(P[0].rgb, P[3].rgb, 0.4) * 0.62, smoothstep(0.52, 0.76, cl) * 0.5 * (1.0 - y * 0.4));
-    // Three depths of towers; windows light with the notes above them.
+fn day(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
+    // Tokyo in the morning: glass towers either side of a great clear sky.
+    let y = clamp(q.y / 0.62, 0.0, 1.0);
+    var col = cumulus(mix(P[2].rgb * 1.05, P[1].rgb * 0.78, y), q, aspect, t, 0.54);
+    let sun = q - vec2<f32>(aspect * 0.5, 0.06);
+    let sa = atan2(sun.x, sun.y);
+    let shaft = pow(vnoise(vec2<f32>(sa * 7.0 + t * 0.05, 3.0)), 2.0);
+    col = col + P[3].rgb * shaft * exp(-length(sun) * 1.3) * (0.34 + 0.5 * max(G.world.y, ST.z)) + P[0].rgb * exp(-abs(q.y - 0.54) * 8.0) * 0.20;
+    // The low town, far off.
+    let far = 0.565 - 0.040 * hash(vec2<f32>(floor(q.x * 40.0), 2.0)) * hash(vec2<f32>(floor(q.x * 7.0), 4.0)) * 2.0;
+    col = mix(col, mix(P[1].rgb, P[3].rgb, 0.35) * 0.55, step(far, q.y));
     for (var l = 0; l < 3; l = l + 1) {
         let fl = f32(l);
-        let sc = 15.0 - 4.2 * fl;
-        let gx = q.x * sc + fl * 4.7 + t * 0.03 * fl;
+        let sc = 9.5 - 2.2 * fl;
+        let gx = q.x * sc + fl * 4.7;
         let id = floor(gx);
-        let h = hash(vec2<f32>(id, fl + 20.0));
-        let side = 0.45 + 0.75 * smoothstep(0.10, 0.85, abs(q.x / aspect - 0.5) * 2.0);
-        let tall = (0.06 + 0.20 * h * h + 0.05 * fl) * side;
-        let base = hz + 0.05 * fl;
-        let top = base - tall;
+        let mid = abs((id + 0.5 - fl * 4.7) / sc / aspect - 0.5) * 2.0;
+        let h = hash(vec2<f32>(id, fl + 12.0));
+        let tall = (0.05 + 0.52 * h * smoothstep(0.35 + 0.08 * fl, 1.0, mid)) * (0.75 + 0.22 * fl);
+        let top = 0.60 + 0.02 * fl - tall;
         let fx = fract(gx);
-        let mast = step(0.7, h) * step(abs(fx - 0.5), 0.035) * step(top - 0.05, q.y);
-        if ((q.y > top && fx > 0.03 && fx < 0.97) || mast > 0.5) {
-            let dark = mix(P[1].rgb * 0.36, P[2].rgb * 0.45, fl * 0.5);
-            col = mix(col, dark, 0.80 + 0.1 * fl);
-            let win = vec2<f32>(fx * 7.0, (q.y - top) * (95.0 - 14.0 * fl));
-            let wi = floor(win);
-            let on = hash(wi + vec2<f32>(id * 3.1, fl * 11.0));
-            var lit = step(0.80, on) * 0.35;
-            for (var i = 0; i < 8; i = i + 1) {
-                let n = G.hits[i];
-                lit = lit + step(0.45, on) * exp(-abs(q.x / aspect - n.x) * 13.0) * exp(-n.y * 1.9) * n.z;
-            }
-            let pane = step(0.25, fract(win.x)) * step(0.35, fract(win.y)) * step(0.5, wi.x) * step(wi.x, 5.5) * step(0.5, wi.y);
-            col = col + mix(P[3].rgb, P[0].rgb, fract(on * 17.0) * 0.5) * pane * lit * 0.9;
-            col = col + P[3].rgb * exp(-min(fx, 1.0 - fx) * 40.0) * exp(-abs(q.x - sun.x) * 1.5) * 0.10;
-        }
-        // Two trains cross between the towers, each toward the other.
-        if (l < 2) {
-            let ty = hz + 0.015 + 0.055 * fl;
-            let v = (q.y - ty) / 0.011;
-            if (abs(v) < 1.0) {
-                let way = 1.0 - 2.0 * fl;
-                let x = fract(q.x / aspect * 0.75 - way * t * 0.09 + 0.5 * fl);
-                let car = step(x, 0.42);
-                let glass = step(0.22, fract(x * 62.0)) * step(-0.5, v) * step(v, 0.35);
-                col = mix(col, P[2].rgb * 0.8 + P[3].rgb * (0.10 + 0.95 * glass), car);
-            }
+        if (q.y > top && fx > 0.05 && fx < 0.95 && h * mid > 0.10) {
+            // Glass holding the sky: the cloud again, broken up by floors.
+            let floorv = fract((q.y - top) * 62.0);
+            let pane = fract(fx * 7.0);
+            let seen = fbm(vec2<f32>(q.x * 4.0 + floor(fx * 7.0) * 0.35, (q.y - top) * 5.0 + id) + vec2<f32>(t * 0.03, 0.0));
+            var glass = mix(P[2].rgb * 0.9, mix(P[1].rgb, P[3].rgb, 0.55) * 0.80, smoothstep(0.35, 0.65, seen));
+            glass = glass * (0.80 + 0.28 * step(0.5, fx)) - vec3<f32>(0.10) * max(step(floorv, 0.22), step(pane, 0.12));
+            glass = glass + P[0].rgb * step(0.80, hash(vec2<f32>(floor(fx * 7.0) + id * 9.0, floor((q.y - top) * 62.0)))) * (0.05 + 0.9 * keyglow(q.x / aspect, 11.0, 1.7));
+            col = mix(mix(P[1].rgb, P[3].rgb, 0.4) * 0.55, glass, 0.55 + 0.20 * fl);
         }
     }
-    if (q.y > hz + 0.10) {
-        let dy = q.y - hz - 0.10;
-        col = mix(col, P[2].rgb * 0.5 + P[0].rgb * 0.05, smoothstep(0.0, 0.03, dy));
-        col = col + P[3].rgb * rings(q, aspect, 2.4).z * 0.28;
-    }
+    if (q.y > 0.645) { col = mix(col, P[2].rgb * 0.8 + P[1].rgb * 0.10, smoothstep(0.645, 0.72, q.y)); }
     return col;
 }
 
-fn braid(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
-    // Falling through the cord: threads wind round, part and tie again. Musubi.
-    let c = q - vec2<f32>(aspect * 0.5 + 0.05 * sin(t * 0.4), 0.42 + 0.03 * cos(t * 0.5));
-    let r = max(length(c), 0.012);
-    let a = atan2(c.y, c.x);
-    let z = 0.32 / r + t * (0.55 + 0.7 * ST.y);
-    var col = P[2].rgb * 0.5;
-    for (var l = 0; l < 3; l = l + 1) {
+// The red cord: a flat plaited band that bends through the air. x along, y across.
+fn cord(under: vec3<f32>, q: vec2<f32>, mid: f32, wide: f32, run: f32, lit: f32) -> vec3<f32> {
+    let k = (q.y - mid) / max(wide, 0.0008);
+    let shade = mix(under, under * 0.72, smoothstep(2.6, 0.6, abs(k - 0.7)) * 0.5);
+    if (abs(k) > 1.0) { return shade; }
+    let plait = 0.5 + 0.5 * cos((run * 150.0 + abs(k) * 2.4) * 1.0);
+    let body = sqrt(1.0 - k * k * 0.85);
+    let gold = step(abs(k), 0.16);
+    return mix(P[0].rgb * (0.38 + 0.55 * plait * body), P[3].rgb * (0.55 + 0.3 * plait), gold * 0.55) + P[3].rgb * pow(body, 6.0) * plait * 0.10 * (1.0 + 3.0 * lit);
+}
+
+fn musubi(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
+    // Nothing but pale light, a faceless crowd going by, and the cord between two people.
+    let y = clamp(q.y / 0.75, 0.0, 1.0);
+    let K = max(G.world.y, ST.z);
+    var col = mix(P[3].rgb * 0.60, P[1].rgb * 0.56, y) + P[1].rgb * 0.06 * fbm(q * 2.0 + vec2<f32>(t * 0.05, 0.0));
+    for (var l = 0; l < 2; l = l + 1) {
         let fl = f32(l);
-        let way = 1.0 - 2.0 * f32(l & 1);
-        let n = 9.0 + 2.0 * fl;
-        let twist = a / 6.2831853 * n + way * (z * 0.42 + 0.30 * sin(z * 0.9 + fl * 2.0));
-        let id = floor(twist);
-        let x = fract(twist) - 0.5;
-        let wide = 0.15 + 0.10 * hash(vec2<f32>(id - n * floor(id / n), fl));
-        if (abs(x) < wide) {
-            let k = x / wide;
-            // Over and under.
-            let over = 0.5 + 0.5 * sin(z * 2.6 + id * 2.1 + fl * 2.0);
-            let ply = 0.62 + 0.38 * sin((k * 1.5 + z * 7.0 * way) * 6.2831853);
-            let pick = fract(id * 0.381 + fl * 0.29);
-            var dye = P[0].rgb;
-            if (pick > 0.66) { dye = P[3].rgb * 0.8; } else if (pick > 0.36) { dye = P[1].rgb; }
-            let body = sqrt(max(1.0 - k * k, 0.0));
-            let lit = dye * ply * body * (0.12 + 0.42 * over);
-            col = mix(col, lit, 0.55 + 0.45 * over);
-            // Every note runs down its own thread toward us.
-            for (var i = 0; i < 8; i = i + 1) {
-                let h = G.hits[i];
-                let mine = step(abs(fract(h.w * 11.0) - fract(id * 0.27 + fl * 0.4)), 0.16);
-                col = col + mix(dye, P[3].rgb, 0.5) * mine * body * exp(-pow((r - 0.03 - h.y * 0.75) * 9.0, 2.0)) * h.z * 1.1;
-            }
-        }
+        let sc = 6.4 - 1.9 * fl;
+        let way = select(-1.0, 1.0, l == 1);
+        let gx = q.x * sc + way * t * (0.16 + 0.08 * fl) + fl * 7.0;
+        let id = floor(gx);
+        let h = hash(vec2<f32>(id, fl + 40.0));
+        let p = vec2<f32>((fract(gx) - 0.5) / sc, q.y - 0.36 + 0.05 * fl - 0.05 * h + 0.004 * sin(t * 4.0 + h * 9.0));
+        var d = length(p * vec2<f32>(1.0, 0.80)) - 0.034 - 0.008 * fl;
+        d = min(d, max(length(vec2<f32>(p.x, max(0.09 - p.y, 0.0) * 1.0)) - 0.062 - 0.012 * fl, 0.040 - p.y));
+        let side = smoothstep(0.12, 0.55, abs(q.x / aspect - 0.5) * 2.0);
+        col = mix(col, mix(P[1].rgb, P[2].rgb, 0.45 + 0.2 * fl) * 0.80, smoothstep(0.012, -0.012, d) * (0.34 + 0.26 * fl) * side * step(0.2, h));
     }
-    let far = smoothstep(0.02, 0.42, r);
-    col = col * far + P[3].rgb * (exp(-r * 9.0) * (0.55 + 0.6 * ST.z) + exp(-r * 30.0));
-    return col + P[3].rgb * stars(rot(c, t * 0.05) + vec2<f32>(3.0), t) * 0.25;
+    // A loom's golden threads at the edges, plucked by each note.
+    for (var i = 0; i < 22; i = i + 1) {
+        let fi = f32(i);
+        let s = select(-1.0, 1.0, i % 2 == 1);
+        let hgt = fi / 22.0;
+        let e = (q.x - aspect * 0.5) * s;
+        let line_y = 0.05 + 0.62 * hgt + (e - aspect * 0.5) * (0.55 - 1.05 * hgt);
+        let hum = keyglow(0.5 + 0.45 * s * hgt, 8.0, 2.2) * 0.005 * sin(t * 40.0 + fi) * sin(e * 20.0);
+        col = col + mix(vec3<f32>(0.95, 0.62, 0.20), P[3].rgb, 0.3) * exp(-abs(q.y - line_y - hum) * 760.0) * smoothstep(aspect * 0.26, aspect * 0.48, e) * 0.55;
+    }
+    let x = q.x;
+    for (var i = 0; i < 3; i = i + 1) {
+        let fi = f32(i);
+        let a = x * (2.1 + 0.7 * fi) - t * (0.42 + 0.10 * fi) + fi * 2.1;
+        let mid = 0.30 + 0.12 * fi + 0.13 * sin(a) + 0.05 * sin(a * 2.3 + 1.0) + 0.006 * K * sin(x * 50.0 - t * 30.0);
+        let slope = 0.13 * cos(a) * (2.1 + 0.7 * fi) + 0.115 * cos(a * 2.3 + 1.0) * (2.1 + 0.7 * fi);
+        let turn = 0.25 + 0.75 * abs(sin(x * 1.9 - t * 0.33 + fi * 1.4));
+        col = cord(col, q, mid, (0.020 - 0.004 * fi) * turn * sqrt(1.0 + slope * slope), x * (1.0 + 0.4 * abs(slope)) - t * 0.05, keyglow(q.x / aspect, 10.0, 1.6));
+    }
+    let dim = smoothstep(0.60, 0.95, q.y);
+    return mix(col, P[2].rgb * 0.7, dim * 0.8);
 }
 
 fn starfall(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
@@ -273,12 +305,52 @@ fn starfall(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
     return col + P[0].rgb * exp(-abs(q.y - e) * 80.0) * (0.35 + 0.6 * K);
 }
 
+// The crater on the mountain, green in its ring of rock, high over the cloud.
+fn crater(q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
+    let hz = 0.30;
+    var col = cumulus(mix(P[2].rgb * 1.05, P[1].rgb * 0.80, clamp(q.y / hz, 0.0, 1.0)), q, aspect, t, hz + 0.02);
+    if (q.y > hz - 0.06) {
+        let c = vec2<f32>((q.x - aspect * 0.5) / (aspect * 0.56), (q.y - 0.56) / 0.27);
+        let r = length(c);
+        let a = atan2(c.y, c.x);
+        let rough = 0.05 * (fbm(vec2<f32>(a * 5.0, 3.0)) - 0.5) + 0.03 * vnoise(vec2<f32>(a * 30.0, 1.0));
+        let e = r + rough;
+        let ridge = 0.05 * fbm(vec2<f32>(a * 9.0, r * 6.0));
+        // Grass inside, streams running to the middle, shadows of cloud crossing it.
+        let g = vec2<f32>(c.x * 5.0, c.y * 9.0);
+        let turf = fbm(g * 1.6);
+        let shade = smoothstep(0.40, 0.60, fbm(c * 1.6 + vec2<f32>(t * 0.05, 0.0)));
+        var grass = mix(vec3<f32>(0.10, 0.27, 0.09), vec3<f32>(0.44, 0.62, 0.20), turf * 0.9) * (0.55 + 0.45 * shade);
+        let bend = c.x + 0.055 * sin(c.y * 6.0 + 0.6) + 0.014 * sin(c.y * 17.0);
+        grass = mix(grass, P[1].rgb * 0.75 + P[3].rgb * (0.12 + 0.9 * keyglow(q.x / aspect, 7.0, 1.8)), smoothstep(0.018, 0.008, abs(bend) - 0.006 * c.y));
+        let pool = length((c - vec2<f32>(0.0, 0.05)) * vec2<f32>(1.0, 1.8)) - 0.16 - 0.03 * vnoise(vec2<f32>(a * 4.0, 2.0));
+        grass = mix(grass, mix(P[1].rgb, P[3].rgb, 0.3) * 0.72, smoothstep(0.02, 0.0, pool));
+        var rippled = 0.0;
+        for (var i = 0; i < 8; i = i + 1) {
+            let h = G.hits[i];
+            rippled = rippled + exp(-pow((r - h.y * 0.75) * 22.0, 2.0)) * exp(-h.y * 1.6) * h.z;
+        }
+        grass = grass + mix(P[3].rgb, P[0].rgb, 0.3) * rippled * 0.22;
+        let rock = mix(vec3<f32>(0.18, 0.14, 0.12), P[0].rgb * 0.62, vnoise(vec2<f32>(a * 40.0, r * 12.0)) * smoothstep(1.10, 0.95, e));
+        let wall = mix(grass, rock, smoothstep(0.90, 0.95, e));
+        // Outside the ring, the slope falls into cloud.
+        let p = vec2<f32>(q.x * 2.0 + t * 0.03, q.y * 5.0);
+        let f = heap(p, t);
+        let sea = mix(P[1].rgb * 0.50, P[3].rgb * 0.80, f.y);
+        let out = mix(vec3<f32>(0.12, 0.25, 0.12) * (0.6 + turf), sea, smoothstep(1.10, 1.22, e + 0.35 * (f.x - 0.5)));
+        let ground = mix(wall, out, smoothstep(1.03 + ridge, 1.05 + ridge, e));
+        col = mix(col, ground, smoothstep(hz - 0.03, hz + 0.02, q.y + 0.05 * (f.x - 0.5)));
+    }
+    return col;
+}
+
 fn story_scene(scene: u32, uv: vec2<f32>, q: vec2<f32>, aspect: f32, t: f32) -> vec3<f32> {
-    if (scene == 10u) { return lake(q, aspect, t); }
+    if (scene == 10u) { return falling(q, aspect, t); }
     if (scene == 11u) { return above(q, aspect, t); }
-    if (scene == 12u) { return city(q, aspect, t); }
-    if (scene == 13u) { return braid(q, aspect, t); }
-    return starfall(q, aspect, t);
+    if (scene == 12u) { return day(q, aspect, t); }
+    if (scene == 13u) { return musubi(q, aspect, t); }
+    if (scene == 14u) { return starfall(q, aspect, t); }
+    return crater(q, aspect, t);
 }
 
 // A drop is time slipping: the picture folds along a ring, turning as it passes.
