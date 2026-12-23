@@ -420,6 +420,9 @@ struct Globals {
     prev: [[f32; 4]; 4],
     /// Wipe 0..1, kick 0..1, camera turn (radians), camera zoom.
     world: [f32; 4],
+    /// Songs with their own worlds: see `World::story` and `World::hits`.
+    story: [f32; 4],
+    hits: [[f32; 4]; 8],
 }
 
 fn attach(view: &wgpu::TextureView) -> [Option<wgpu::RenderPassColorAttachment<'_>>; 1] {
@@ -458,6 +461,9 @@ pub struct FrameParams {
     pub world: Option<World>,
 }
 
+/// No note has touched the backdrop lately.
+pub const NO_HITS: [[f32; 4]; 8] = [[0.0, 99.0, 0.0, 0.0]; 8];
+
 /// What the backdrop shows: a song section's world, and the one it is replacing.
 #[derive(Clone, Copy, Default)]
 pub struct World {
@@ -476,6 +482,11 @@ pub struct World {
     pub snap: f32,
     /// Seconds since the last drop (large when there was none).
     pub drop_age: f32,
+    /// Songs with their own worlds: seconds in this section, its strength (0..1), the last
+    /// accent (0..1, decaying) and the strength of the section being wiped away.
+    pub story: [f32; 4],
+    /// The latest notes: x across the screen (0..1), age in seconds, strength, pitch (0..1).
+    pub hits: [[f32; 4]; 8],
 }
 
 struct Targets {
@@ -665,7 +676,7 @@ impl Gfx {
 
         let quad_layout = layout_quad(&device);
         let post_layout = layout_4(&device, "post");
-        let quad_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("quad"), source: wgpu::ShaderSource::Wgsl(include_str!("quad.wgsl").into()) });
+        let quad_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("quad"), source: wgpu::ShaderSource::Wgsl(concat!(include_str!("quad.wgsl"), include_str!("story.wgsl")).into()) });
         let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(include_str!("post.wgsl").into()) });
 
         let pipe_bg = pipeline(&device, &quad_layout, &quad_shader, "vs_bg", "fs_bg", HDR, false, false);
@@ -871,8 +882,8 @@ impl Gfx {
         }
         let (w, h) = (self.config.width as f32, self.config.height as f32);
         let th = crate::theme::cur();
-        let wd = fp.world.unwrap_or(World { scene: th.scene, pal: th.bg, prev_scene: th.scene, prev_pal: th.bg, wipe: 1.0, kick: 0.0, angle: 0.0, zoom: 1.0, snap: 0.0, drop_age: 99.0 });
-        let mut globals = Globals { screen: [w, h], time: fp.time, energy: fp.energy, pulse: fp.pulse, mood: fp.horizon, scale: cv.scale, pad: fp.progress, pal: wd.pal.map(hex), prev: wd.prev_pal.map(hex), world: [wd.wipe, wd.kick, wd.angle, wd.zoom] };
+        let wd = fp.world.unwrap_or(World { scene: th.scene, pal: th.bg, prev_scene: th.scene, prev_pal: th.bg, wipe: 1.0, kick: 0.0, angle: 0.0, zoom: 1.0, snap: 0.0, drop_age: 99.0, story: [0.0; 4], hits: NO_HITS });
+        let mut globals = Globals { screen: [w, h], time: fp.time, energy: fp.energy, pulse: fp.pulse, mood: fp.horizon, scale: cv.scale, pad: fp.progress, pal: wd.pal.map(hex), prev: wd.prev_pal.map(hex), world: [wd.wipe, wd.kick, wd.angle, wd.zoom], story: wd.story, hits: wd.hits };
         globals.pal[0][3] = wd.scene as f32;
         globals.prev[0][3] = wd.prev_scene as f32;
         globals.prev[1][3] = wd.snap;

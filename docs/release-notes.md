@@ -6,6 +6,12 @@
 
 Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**.
 
+## New in 0.6.0
+
+- **Drowning Love has its own world.** A shrine gate stands in a moonlit sea, then you sink: light shafts, jellyfish that pulse on the beat, a whale passing in the deep. The key change sets the shore on fire, and the peak pulls you into a whirlpool. Every note drops rings in the water and lets bubbles go. A red thread ties your two hands together, two koi circle each other, and the thread draws a heart when the song breaks open.
+- **Frostbound has its own world.** A frozen lake under a ringed moon, a cathedral of cut ice, a blizzard with spires growing out of the dark, and the northern lights over broken ice. Every note lights the cracks in the ice and freezes into a crystal on its key, which then shatters. At the loudest moments the whole picture breaks like glass.
+- Both follow the music section by section, and hard chords set off the beat effects, since these songs have no backing track. The piano still holds still. Song worlds, Beat effects and Japanese text in Options switch these off too.
+
 ## New in 0.5.0
 
 - **Decoration art in every world**, made with the ArtCraft tools: crystals, rings, orbs, hex frames and tiles drift around the screen. A large mandala turns in time with each bar in loud sections, and ripples spread in calm ones. A rune draws itself in as each new world arrives. Strong kicks set off light bursts, snares make sparkles, and drops send a shockwave and a rune across the screen. Everything takes on the world's colours and stays behind the notes.

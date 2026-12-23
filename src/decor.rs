@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 /// Size of one picture (one flipbook frame) in the atlas.
 pub const CELL: usize = 256;
 pub const COLS: usize = 16;
-pub const ROWS: usize = 8;
+pub const ROWS: usize = 10;
 pub const W: usize = CELL * COLS;
 pub const H: usize = CELL * ROWS;
 
@@ -24,10 +24,14 @@ pub enum Art {
     Mandala,
     Ripple,
     Glyph,
+    Jelly,
+    Koi,
+    Snow,
+    Shatter,
 }
 
 impl Art {
-    pub const ALL: [Art; 11] = [Art::Ring, Art::HexRing, Art::Shard, Art::Sparkle, Art::Tile, Art::Orb, Art::Burst, Art::Shock, Art::Mandala, Art::Ripple, Art::Glyph];
+    pub const ALL: [Art; 15] = [Art::Ring, Art::HexRing, Art::Shard, Art::Sparkle, Art::Tile, Art::Orb, Art::Burst, Art::Shock, Art::Mandala, Art::Ripple, Art::Glyph, Art::Jelly, Art::Koi, Art::Snow, Art::Shatter];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -42,14 +46,18 @@ impl Art {
             Art::Mandala => "mandala",
             Art::Ripple => "ripple",
             Art::Glyph => "glyph",
+            Art::Jelly => "jelly",
+            Art::Koi => "koi",
+            Art::Snow => "snow",
+            Art::Shatter => "shatter",
         }
     }
 
     /// 1 for a still picture, otherwise the flipbook's length.
     pub fn frames(self) -> usize {
         match self {
-            Art::Burst | Art::Shock | Art::Mandala | Art::Ripple | Art::Glyph => 16,
-            _ => 1,
+            Art::Ring | Art::HexRing | Art::Shard | Art::Sparkle | Art::Tile | Art::Orb => 1,
+            _ => 16,
         }
     }
 
@@ -66,7 +74,7 @@ pub struct Atlas {
     /// RGBA, `W` by `H`. Taken by the renderer when it uploads them.
     pub pixels: Vec<u8>,
     /// First cell of each art, in `Art::ALL` order; `None` when its files are missing or broken.
-    first: [Option<usize>; 11],
+    first: [Option<usize>; 15],
 }
 
 impl Atlas {
@@ -74,7 +82,7 @@ impl Atlas {
     /// A flipbook with any frame missing is left out whole.
     pub fn pack(get: impl Fn(&str) -> Option<Vec<u8>>) -> Atlas {
         let mut pixels = vec![0u8; W * H * 4];
-        let mut first = [None; 11];
+        let mut first = [None; 15];
         let mut next = 0usize;
         for (k, art) in Art::ALL.iter().enumerate() {
             let n = art.frames();
