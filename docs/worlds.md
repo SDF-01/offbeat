@@ -141,7 +141,8 @@ as this place opens), `k` (effects level; multiply opacity by it), `ping` (last 
 |---|---|
 | `sprite(name, frame, x, y, size, turn, color)` | Your artwork, or the game's: ring, hexring, shard, sparkle, tile, orb, burst, shock, mandala, ripple, glyph |
 | `spark(x, y, radius, stretch, turn, core, edge)` | A soft glow |
-| `line(x0, y0, x1, y1, width, core, edge)` | A glowing line |
+| `line(x0, y0, x1, y1, width, core, edge)` | A glowing line that tapers off at both ends |
+| `curve([[x, y], ...], width, core, edge)` | An unbroken glowing line through the points |
 | `ring(x, y, radius, width, color)` | A circle |
 | `halo(x, y, w, h, round, soft, color)` | A soft-edged box; x and y are its top left corner |
 | `block(x, y, w, h, round, top, bottom)` | A solid box with a gradient |

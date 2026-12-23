@@ -154,6 +154,17 @@ fn engine(board: &Rc<RefCell<Board>>) -> Engine {
     e.register_fn("spark", move |x: Dynamic, y: Dynamic, r: Dynamic, stretch: Dynamic, turn: Dynamic, core: Ink, edge: Ink| b.borrow_mut().put(Shape::Spark(num(&x), num(&y), num(&r), num(&stretch), num(&turn), core.0, edge.0)));
     let b = board.clone();
     e.register_fn("line", move |x0: Dynamic, y0: Dynamic, x1: Dynamic, y1: Dynamic, width: Dynamic, core: Ink, edge: Ink| b.borrow_mut().put(Shape::Line((num(&x0), num(&y0)), (num(&x1), num(&y1)), num(&width), core.0, edge.0)));
+    // Lines taper off at both ends, so the pieces of a curve have to overlap to read as one.
+    let b = board.clone();
+    e.register_fn("curve", move |points: rhai::Array, width: Dynamic, core: Ink, edge: Ink| -> Result<(), Fail> {
+        let at = |d: &Dynamic| -> Option<(f32, f32)> { d.read_lock::<rhai::Array>().filter(|p| p.len() == 2).map(|p| (num(&p[0]), num(&p[1]))) };
+        let pts: Vec<(f32, f32)> = points.iter().map(at).collect::<Option<_>>().ok_or("a curve is a list of [x, y] points")?;
+        for p in pts.windows(2) {
+            let (dx, dy) = ((p[1].0 - p[0].0) * 0.6, (p[1].1 - p[0].1) * 0.6);
+            b.borrow_mut().put(Shape::Line((p[0].0 - dx, p[0].1 - dy), (p[1].0 + dx, p[1].1 + dy), num(&width), core.0, edge.0))?;
+        }
+        Ok(())
+    });
     let b = board.clone();
     e.register_fn("ring", move |x: Dynamic, y: Dynamic, r: Dynamic, width: Dynamic, c: Ink| b.borrow_mut().put(Shape::Ring(num(&x), num(&y), num(&r), num(&width), c.0)));
     let b = board.clone();
@@ -462,7 +473,8 @@ mod tests {
     #[test]
     fn scripts_cannot_reach_out_or_run_away() {
         run("let x = 1 + 2.0; spark(1, 2, 3, 1, 0, hex(\"#ffffff\"), hex(\"ff0000\"));").unwrap();
-        for bad in ["import \"x\" as x;", "eval(\"1\");", "sleep(5);", "timestamp();", "open_file(\"x\");", "loop { }", "let a = []; loop { a.push(1); }", "let s = \"x\"; loop { s += s; }", "for i in 0..9000 { ring(1, 1, 1, 1, hex(\"#ffffff\")); }", "sprite(\"nothing\", 0, 1, 1, 1, 0, hex(\"#ffffff\"));", "emit(\"nothing\", 0, 0, 1, 1, hex(\"#ffffff\"));"] {
+        run("curve([[1, 2], [3.5, 4], [5, 6]], 2, hex(\"#ffffff\"), hex(\"#ffffff\"));").unwrap();
+        for bad in ["curve([1, 2], 2, hex(\"#ffffff\"), hex(\"#ffffff\"));", "import \"x\" as x;", "eval(\"1\");", "sleep(5);", "timestamp();", "open_file(\"x\");", "loop { }", "let a = []; loop { a.push(1); }", "let s = \"x\"; loop { s += s; }", "for i in 0..9000 { ring(1, 1, 1, 1, hex(\"#ffffff\")); }", "sprite(\"nothing\", 0, 1, 1, 1, 0, hex(\"#ffffff\"));", "emit(\"nothing\", 0, 0, 1, 1, hex(\"#ffffff\"));"] {
             assert!(run(bad).is_err(), "{bad}");
         }
         assert!(run("fn a() { a() } a()").is_err());

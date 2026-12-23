@@ -109,7 +109,7 @@ fn back() {
         let loose = max(t - 1.4, 0.0) * 26;
         let n = 90;
         let pts = [];
-        for i in 0..n + 2 {
+        for i in 0..n + 1 {
             let u = i / (n + 0.0);
             let a = PI + (u - 0.5) * 2 * PI;
             let s = sin(a);
@@ -120,13 +120,12 @@ fn back() {
         let core = fade(glow(hex("#ff7080"), 2.4), left);
         let none = fade(red, 0);
         let last = (n * drawn).to_int();
-        for i in 0..last {
-            let a = pts[i]; let b = pts[i + 1];
-            line(a[0], a[1], b[0], b[1], 20, soft, none);
-            line(a[0], a[1], b[0], b[1], 5, core, none);
-        }
+        let tip = pts[last];
+        pts.truncate(last + 1);
+        curve(pts, 20, soft, none);
+        curve(pts, 5, core, none);
         if drawn < 1 {
-            spark(pts[last][0], pts[last][1], 34, 1, 0, fade(glow(white, 2.4), 0.9), none);
+            spark(tip[0], tip[1], 34, 1, 0, fade(glow(white, 2.4), 0.9), none);
         }
     }
 }
@@ -149,16 +148,16 @@ fn floor() {
     let core = fade(glow(mix(col, white, 0.25), 1.8), 0.9 * warm);
     let shake = sin(time * 38) * 9 * pluck;
     let n = 44;
-    let px = x0; let py = h - 5;
-    for i in 1..n + 1 {
+    let pts = [];
+    for i in 0..n + 1 {
         let u = i / (n + 0.0);
         let bow = 4 * u * (1 - u);
         let x = x0 + (x1 - x0) * u;
         let y = h - 5 - bow * (22 + span * 0.16) + (sin(u * PI * 5) * shake + sin(u * 7 - time * 1.8) * 9 * bow) * sqrt(bow);
-        line(px, py, x, y, 9, soft, none);
-        line(px, py, x, y, 2.4, core, none);
-        px = x; py = y;
+        pts.push([x, y]);
     }
+    curve(pts, 9, soft, none);
+    curve(pts, 2.4, core, none);
     // Tied in a loop round each key.
     ring(x0, h - 6, 9, 2, fade(glow(col, 1.8), 0.9 * this.a0));
     ring(x1, h - 6, 9, 2, fade(glow(col, 1.8), 0.9 * this.a1));
