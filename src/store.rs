@@ -87,6 +87,8 @@ pub struct SongEntry {
     pub backing_offset: f64,
     /// Cover art file inside the songs folder; empty for none.
     pub cover: String,
+    /// The song's own world (its effects and animations) inside the songs folder; empty for none.
+    pub world: String,
     /// Piano sound for this song (a built-in voice or soundbank name); empty uses the one in Options.
     pub voice: String,
 }
@@ -195,7 +197,7 @@ impl Store {
         if let Some(i) = existing {
             std::fs::write(self.dir.join("songs").join(&self.songs[i].file), bytes).map_err(|e| format!("Could not save the song ({e})"))?;
             let e = &mut self.songs[i];
-            *e = SongEntry { plays: e.plays, backing: std::mem::take(&mut e.backing), backing_offset: e.backing_offset, cover: std::mem::take(&mut e.cover), voice: std::mem::take(&mut e.voice), ..entry_for(&song, e.id, e.file.clone()) };
+            *e = SongEntry { plays: e.plays, backing: std::mem::take(&mut e.backing), backing_offset: e.backing_offset, cover: std::mem::take(&mut e.cover), world: std::mem::take(&mut e.world), voice: std::mem::take(&mut e.voice), ..entry_for(&song, e.id, e.file.clone()) };
             self.save();
             return Ok(i);
         }
@@ -213,7 +215,7 @@ impl Store {
     /// Takes in songs that another program left in the inbox folder (a `.mid` file, with an
     /// optional `.json` beside it giving `title` and `replace`, and optionally `backing`, an
     /// audio file of the other instruments (a path, or a name in the inbox), with
-    /// `backing_offset`, where song time zero falls in it). Returns the indexes added.
+    /// `backing_offset`, where song time zero falls in it, and `world`, a packed world). Returns the indexes added.
     pub fn take_inbox(&mut self) -> Vec<usize> {
         let inbox = self.dir.join("inbox");
         let Ok(rd) = std::fs::read_dir(&inbox) else { return Vec::new() };
@@ -231,6 +233,13 @@ impl Store {
                     if let Some(b) = meta["backing"].as_str() {
                         let p = inbox.join(b);
                         if self.set_backing(i, Some(&p), meta["backing_offset"].as_f64().unwrap_or(0.0)).is_ok() && p.starts_with(&inbox) {
+                            let _ = std::fs::remove_file(&p);
+                        }
+                    }
+                    if let Some(w) = meta["world"].as_str() {
+                        let p = inbox.join(w);
+                        let small = std::fs::metadata(&p).map_or(false, |m| m.len() <= crate::story::MAX_WORLD);
+                        if small && std::fs::read(&p).map_or(false, |b| self.set_world(i, Some(&b)).is_ok()) && p.starts_with(&inbox) {
                             let _ = std::fs::remove_file(&p);
                         }
                     }
@@ -253,6 +262,7 @@ impl Store {
             None => self.set_backing(i, None, 0.0)?,
         }
         self.set_cover(i, pkg.cover.as_ref().map(|(e, b)| (e.as_str(), b.as_slice())))?;
+        self.set_world(i, pkg.world.as_deref())?;
         Ok(i)
     }
 
@@ -277,7 +287,7 @@ impl Store {
             }
             None => None,
         };
-        crate::package::Package { title: e.title.clone(), midi, backing, backing_offset: e.backing_offset, cover }.write()
+        crate::package::Package { title: e.title.clone(), midi, backing, backing_offset: e.backing_offset, cover, world: self.world(i).map(|w| w.map_err(|e| format!("Could not open the song's effects ({e})"))).transpose()? }.write()
     }
 
     /// The cover art of song `i`, when it has one.
@@ -313,6 +323,41 @@ impl Store {
         self.songs[i].cover = name;
         self.save();
         Ok(())
+    }
+
+    /// The packed world of song `i`, when it brought one.
+    pub fn world(&self, i: usize) -> Option<std::io::Result<Vec<u8>>> {
+        let e = self.songs.get(i).filter(|e| !e.world.is_empty())?;
+        Some(std::fs::read(self.dir.join("songs").join(&e.world)))
+    }
+
+    /// Saves a packed world as song `i`'s own; `None` removes it. It is only checked when the
+    /// song is played, so a song whose world this version cannot show still comes in.
+    pub fn set_world(&mut self, i: usize, world: Option<&[u8]>) -> Result<(), String> {
+        let e = self.songs.get(i).ok_or("No such song")?;
+        if !e.builtin.is_empty() || e.file.is_empty() {
+            return Err("Effects can only go on your own songs".into());
+        }
+        let name = format!("{}.world.zip", e.id);
+        let path = self.dir.join("songs").join(&name);
+        match world {
+            Some(bytes) => std::fs::write(&path, bytes).map_err(|e| format!("Could not save the song's effects ({e})"))?,
+            None => drop(std::fs::remove_file(&path)),
+        }
+        self.songs[i].world = if world.is_some() { name } else { String::new() };
+        self.save();
+        Ok(())
+    }
+
+    /// Leaves a note in the data folder.
+    pub fn note(&self, file: &str, text: &str) {
+        let _ = std::fs::write(self.dir.join(file), text);
+    }
+
+    /// What to tell the player when song `i` has just come in.
+    pub fn added_message(&self, i: usize) -> String {
+        let e = &self.songs[i];
+        format!("Added \"{}\"{}", e.title, if e.world.is_empty() { "" } else { " with its own effects" })
     }
 
     /// Saves audio bytes as song `i`'s backing track.
@@ -374,6 +419,9 @@ impl Store {
             }
             if !e.backing.is_empty() {
                 let _ = std::fs::remove_file(self.dir.join("songs").join(e.backing));
+            }
+            if !e.world.is_empty() {
+                let _ = std::fs::remove_file(self.dir.join("songs").join(&e.world));
             }
             if !e.cover.is_empty() {
                 let _ = std::fs::remove_file(self.dir.join("songs").join(e.cover));
@@ -496,7 +544,7 @@ mod tests {
         let d = temp("pkg");
         let mut s = Store::load_from(d.clone());
         let before = s.songs.len();
-        let pkg = crate::package::Package { title: "Groovy Duel".into(), midi, backing: Some(("mp3".into(), b"band".to_vec())), backing_offset: 0.835, cover: Some(("jpg".into(), b"art".to_vec())) };
+        let pkg = crate::package::Package { title: "Groovy Duel".into(), midi, backing: Some(("mp3".into(), b"band".to_vec())), backing_offset: 0.835, cover: Some(("jpg".into(), b"art".to_vec())), world: Some(b"effects".to_vec()) };
         let file = d.join("Groovy Duel.ob");
         std::fs::write(&file, pkg.write().unwrap()).unwrap();
         let i = s.add_song(&file).unwrap();
@@ -511,6 +559,16 @@ mod tests {
         assert_eq!((back.title.as_str(), back.backing.unwrap().1, back.backing_offset), ("Groovy Duel", b"band".to_vec(), 0.835));
         assert_eq!(std::fs::read(s.cover(i).unwrap()).unwrap(), b"art".to_vec());
         assert!(back.cover.is_some());
+        // The effects come in, go out again, and outlive a new version of the notes alone.
+        assert_eq!(back.world.as_deref(), Some(&b"effects"[..]));
+        assert_eq!(s.added_message(i), "Added \"Groovy Duel\" with its own effects");
+        assert_eq!(s.add_bytes("Groovy Duel", &pkg.midi, true).unwrap(), i);
+        assert_eq!(s.world(i).unwrap().unwrap(), b"effects".to_vec());
+        // A package from before there were worlds still installs, and takes the old one away.
+        let plain = crate::package::Package { world: None, ..pkg };
+        assert_eq!(s.add_package(&plain.write().unwrap()).unwrap(), i);
+        assert!(s.world(i).is_none());
+        assert!(!std::fs::read_dir(d.join("songs")).unwrap().flatten().any(|f| f.file_name().to_string_lossy().contains("world")));
         assert!(s.export_package(1).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -21,6 +21,7 @@ struct Globals {
 @group(0) @binding(3) var samp: sampler;
 @group(0) @binding(4) var art: texture_2d<f32>;
 @group(0) @binding(5) var decor: texture_2d<f32>;
+@group(0) @binding(6) var song_art: texture_2d<f32>;
 
 struct Inst {
     @location(0) pos: vec2<f32>,
@@ -181,6 +182,12 @@ fn fs(v: VOut) -> @location(0) vec4<f32> {
         let px = textureSampleLevel(decor, samp, v.uv.xy + f * v.uv.zw, 0.0);
         a = px.a * step(abs(v.local.x), v.half.x) * step(abs(v.local.y), v.half.y);
         col = vec4<f32>(px.rgb * v.color.rgb * 1.6, v.color.a);
+    } else if (kind == 9u) {
+        // The same, from the artwork a song brought with it.
+        let f = clamp(v.local / max(v.half, vec2<f32>(0.001)) * 0.5 + vec2<f32>(0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+        let px = textureSampleLevel(song_art, samp, v.uv.xy + f * v.uv.zw, 0.0);
+        a = px.a * step(abs(v.local.x), v.half.x) * step(abs(v.local.y), v.half.y);
+        col = vec4<f32>(px.rgb * v.color.rgb * 1.6, v.color.a);
     } else if (kind == 6u) {
         // Holographic panel: scanlines, a travelling sweep, grid ticks and a lit edge.
         let inside = clamp(0.5 - d, 0.0, 1.0);
@@ -274,6 +281,8 @@ fn motes(q: vec2<f32>, t: f32, dir: f32) -> f32 {
 
 // Lights of the world being drawn (the current one, or the one being wiped away).
 var<private> P: array<vec4<f32>, 4>;
+// For a song's own backdrops: seconds in this section, its strength 0..1, last accent 0..1 (decaying).
+var<private> ST: vec3<f32>;
 
 fn rot(v: vec2<f32>, a: f32) -> vec2<f32> {
     return vec2<f32>(v.x * cos(a) - v.y * sin(a), v.x * sin(a) + v.y * cos(a));

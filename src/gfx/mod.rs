@@ -136,6 +136,18 @@ pub struct Canvas {
     pub h: f32,
     /// A picture (RGBA, ART x ART) waiting to be uploaded for `image` to draw.
     pub art: Option<Vec<u8>>,
+    /// A song's own backdrops and artwork waiting to be loaded, and why the last ones could not be.
+    pub song_world: Option<SongWorld>,
+    pub song_world_failed: Option<String>,
+}
+
+/// What the renderer needs of a song's own world (see `crate::story`).
+pub struct SongWorld {
+    /// Checked shader functions to join to the backdrop shader.
+    pub shader: Option<String>,
+    /// Artwork, RGBA, `decor::W` wide and `rows` cells high.
+    pub rows: usize,
+    pub pixels: Vec<u8>,
 }
 
 /// Side of the square picture texture (cover art).
@@ -143,7 +155,7 @@ pub const ART: usize = 512;
 
 impl Canvas {
     pub fn new() -> Self {
-        Self { world: Vec::new(), ui: Vec::new(), text: TextAtlas::new(), scale: 1.0, layer: Layer::Ui, ornate: true, shake: (0.0, 0.0), w: 1280.0, h: 720.0, art: None }
+        Self { world: Vec::new(), ui: Vec::new(), text: TextAtlas::new(), scale: 1.0, layer: Layer::Ui, ornate: true, shake: (0.0, 0.0), w: 1280.0, h: 720.0, art: None, song_world: None, song_world_failed: None }
     }
 
     pub fn push(&mut self, mut q: Quad) {
@@ -177,7 +189,16 @@ impl Canvas {
     /// multiplied by `tint`; `additive` makes it add light instead of covering.
     pub fn sprite(&mut self, art: crate::decor::Art, frame: usize, x: f32, y: f32, size: f32, rot: f32, tint: C, additive: bool) {
         let Some(uv) = crate::decor::uv(art, frame) else { return };
-        let mut q = Self::base(Rect::new(x - size * 0.5, y - size * 0.5, size, size), 0.0, 8.0);
+        self.picture(8.0, uv, x, y, size, rot, tint, additive);
+    }
+
+    /// The same for a song's own artwork; `uv` is its place in the song's sheet.
+    pub fn song_sprite(&mut self, uv: [f32; 4], x: f32, y: f32, size: f32, rot: f32, tint: C) {
+        self.picture(9.0, uv, x, y, size, rot, tint, true);
+    }
+
+    fn picture(&mut self, kind: f32, uv: [f32; 4], x: f32, y: f32, size: f32, rot: f32, tint: C, additive: bool) {
+        let mut q = Self::base(Rect::new(x - size * 0.5, y - size * 0.5, size, size), 0.0, kind);
         q.color = tint;
         q.color2 = tint;
         q.uv = uv;
@@ -491,6 +512,7 @@ pub struct World {
 
 struct Targets {
     scene: wgpu::TextureView,
+    glass: wgpu::TextureView,
     quad_bind: wgpu::BindGroup,
     passes: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
     composite_bind: wgpu::BindGroup,
@@ -505,6 +527,8 @@ pub struct Gfx {
     quad_layout: wgpu::BindGroupLayout,
     post_layout: wgpu::BindGroupLayout,
     pipe_bg: wgpu::RenderPipeline,
+    /// The backdrop with a song's own scenes in it, and the source it was built from.
+    pipe_song: Option<(String, wgpu::RenderPipeline)>,
     pipe_quad_scene: wgpu::RenderPipeline,
     pipe_quad_ui: wgpu::RenderPipeline,
     pipe_post_hdr: wgpu::RenderPipeline,
@@ -517,6 +541,8 @@ pub struct Gfx {
     art_view: wgpu::TextureView,
     /// Decoration art (see `crate::decor`), uploaded once.
     decor_view: wgpu::TextureView,
+    /// Artwork of the song's own world.
+    song_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     inst: [wgpu::Buffer; 2],
     inst_cap: [usize; 2],
@@ -569,7 +595,27 @@ fn layout_4(device: &wgpu::Device, label: &str) -> wgpu::BindGroupLayout {
     })
 }
 
-/// The quad layout: `layout_4` plus the picture texture at binding 4.
+/// A picture for the shaders to read.
+fn art_texture(device: &wgpu::Device, label: &str, size: wgpu::Extent3d) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+/// The backdrop shader, with a song's own scenes or without.
+pub fn quad_source(song: Option<&str>) -> String {
+    format!("{}\n{}", include_str!("quad.wgsl"), song.unwrap_or(include_str!("no_world.wgsl")))
+}
+
+/// The quad layout: `layout_4` plus the picture textures from binding 4 on.
 fn layout_quad(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let tex = |binding| wgpu::BindGroupLayoutEntry {
         binding,
@@ -591,6 +637,7 @@ fn layout_quad(device: &wgpu::Device) -> wgpu::BindGroupLayout {
             wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             tex(4),
             tex(5),
+            tex(6),
         ],
     })
 }
@@ -676,7 +723,7 @@ impl Gfx {
 
         let quad_layout = layout_quad(&device);
         let post_layout = layout_4(&device, "post");
-        let quad_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("quad"), source: wgpu::ShaderSource::Wgsl(concat!(include_str!("quad.wgsl"), include_str!("story.wgsl")).into()) });
+        let quad_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("quad"), source: wgpu::ShaderSource::Wgsl(quad_source(None).into()) });
         let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(include_str!("post.wgsl").into()) });
 
         let pipe_bg = pipeline(&device, &quad_layout, &quad_shader, "vs_bg", "fs_bg", HDR, false, false);
@@ -697,30 +744,10 @@ impl Gfx {
             texture_binding_view_dimension: None,
         });
         let atlas_view = atlas_tex.create_view(&Default::default());
-        let art_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("art"),
-            size: wgpu::Extent3d { width: ART as u32, height: ART as u32, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let art_tex = art_texture(&device, "art", wgpu::Extent3d { width: ART as u32, height: ART as u32, depth_or_array_layers: 1 });
         let art_view = art_tex.create_view(&Default::default());
         let decor_size = wgpu::Extent3d { width: crate::decor::W as u32, height: crate::decor::H as u32, depth_or_array_layers: 1 };
-        let decor_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("decor"),
-            size: decor_size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
+        let decor_tex = art_texture(&device, "decor", decor_size);
         let decor_px = crate::decor::take_pixels();
         if decor_px.len() == crate::decor::W * crate::decor::H * 4 {
             queue.write_texture(
@@ -732,6 +759,7 @@ impl Gfx {
         }
         drop(decor_px);
         let decor_view = decor_tex.create_view(&Default::default());
+        let song_view = art_texture(&device, "song art", wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }).create_view(&Default::default());
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
@@ -758,6 +786,7 @@ impl Gfx {
             quad_layout,
             post_layout,
             pipe_bg,
+            pipe_song: None,
             pipe_quad_scene,
             pipe_quad_ui,
             pipe_post_hdr,
@@ -767,6 +796,7 @@ impl Gfx {
             art_tex,
             art_view,
             decor_view,
+            song_view,
             sampler,
             targets: None,
         };
@@ -830,20 +860,58 @@ impl Gfx {
         };
         let glass = chain(3, None);
         let bloom = chain(4, Some(0.95));
-        let quad_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let quad_bind = self.bind_quad(&glass);
+        let composite_bind = bind_4(&self.device, &self.post_layout, &self.composite_buf, &scene, &bloom, &self.sampler);
+        self.targets = Some(Targets { scene, glass, quad_bind, passes, composite_bind });
+    }
+
+    fn bind_quad(&self, glass: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("quad"),
             layout: &self.quad_layout,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: self.globals_buf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&self.atlas_view) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&glass) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(glass) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(&self.art_view) },
                 wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.decor_view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.song_view) },
             ],
-        });
-        let composite_bind = bind_4(&self.device, &self.post_layout, &self.composite_buf, &scene, &bloom, &self.sampler);
-        self.targets = Some(Targets { scene, quad_bind, passes, composite_bind });
+        })
+    }
+
+    /// Takes in a song's own backdrops and artwork. The shader came with the song, so whatever
+    /// is wrong with it is caught here and told, and the game goes on without it.
+    fn load_song_world(&mut self, w: SongWorld) -> Result<(), String> {
+        if let Some(src) = w.shader.filter(|s| self.pipe_song.as_ref().map_or(true, |p| p.0 != *s)) {
+            self.pipe_song = None;
+            let invalid = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+            let shader = self.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("song world"), source: wgpu::ShaderSource::Wgsl(quad_source(Some(&src)).into()) });
+            let pipe = pipeline(&self.device, &self.quad_layout, &shader, "vs_bg", "fs_bg", HDR, false, false);
+            let failed = pollster::block_on(internal.pop());
+            if let Some(e) = pollster::block_on(invalid.pop()).or(failed) {
+                return Err(format!("scene.wgsl: {e}"));
+            }
+            self.pipe_song = Some((src, pipe));
+        }
+        if w.rows > 0 && w.pixels.len() == crate::decor::W * w.rows * crate::decor::CELL * 4 {
+            let size = wgpu::Extent3d { width: crate::decor::W as u32, height: (w.rows * crate::decor::CELL) as u32, depth_or_array_layers: 1 };
+            let tex = art_texture(&self.device, "song art", size);
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &w.pixels,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width * 4), rows_per_image: Some(size.height) },
+                size,
+            );
+            self.song_view = tex.create_view(&Default::default());
+            if let Some(glass) = self.targets.as_ref().map(|t| t.glass.clone()) {
+                let bind = self.bind_quad(&glass);
+                self.targets.as_mut().unwrap().quad_bind = bind;
+            }
+        }
+        Ok(())
     }
 
     fn upload(&mut self, slot: usize, quads: &[Quad]) {
@@ -858,6 +926,9 @@ impl Gfx {
 
     /// Draws and clears the canvas.
     pub fn render(&mut self, cv: &mut Canvas, fp: FrameParams) {
+        if let Some(w) = cv.song_world.take() {
+            cv.song_world_failed = self.load_song_world(w).err();
+        }
         if self.targets.is_none() {
             cv.world.clear();
             cv.ui.clear();
@@ -917,7 +988,8 @@ impl Gfx {
             let att = attach(&t.scene);
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("scene"), color_attachments: &att, ..Default::default() });
             rp.set_bind_group(0, &t.quad_bind, &[]);
-            rp.set_pipeline(&self.pipe_bg);
+            let own = wd.scene.max(wd.prev_scene) >= crate::story::FIRST_SCENE;
+            rp.set_pipeline(self.pipe_song.as_ref().filter(|_| own).map_or(&self.pipe_bg, |p| &p.1));
             rp.draw(0..3, 0..1);
             if nw > 0 {
                 rp.set_pipeline(&self.pipe_quad_scene);

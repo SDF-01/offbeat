@@ -75,9 +75,6 @@ const STAMPS: [&str; 8] = ["覚醒", "限界突破", "全開", "爆走", "閃光
 
 /// Plans a song's worlds; with the backing track's beats when it has been listened to.
 fn plan_worlds(song: &Song, beats: Option<(&crate::backing::Beats, f64)>) -> Vec<crate::worlds::Section> {
-    if let Some(tale) = crate::story::Tale::of(&song.title) {
-        return tale.plan(song);
-    }
     let seed = crate::worlds::seed_of(&song.title);
     match beats {
         Some((b, offset)) => {
@@ -98,6 +95,11 @@ fn plan_worlds(song: &Song, beats: Option<(&crate::backing::Beats, f64)>) -> Vec
             crate::worlds::plan(&song.bars, &[], busy, seed)
         }
     }
+}
+
+/// Keeps the full story of what was wrong with a song's own world, for whoever made it.
+fn note_trouble(ctx: &Ctx, why: &str) {
+    ctx.store.note("last-world-error.txt", why);
 }
 
 /// How long the opening title card shows before the count-in.
@@ -186,8 +188,19 @@ impl Play {
             ctx.audio.load_backing(path, backing_ready.clone());
             offset
         });
-        let sections = plan_worlds(&song, None);
-        let story = crate::story::Tale::of(&song.title).filter(|_| ctx.store.settings.worlds).map(|t| super::story::StoryFx::new(t, &song));
+        // A song can bring a world of its own. One that cannot be shown costs only the effects.
+        let own = ctx.store.world(opts.song).filter(|_| ctx.store.settings.worlds).map(|w| w.map_err(|e| e.to_string()).and_then(|b| crate::story::World::read(&b)));
+        let (sections, story) = match own {
+            Some(Ok(mut world)) => {
+                ctx.cv.song_world = Some(crate::gfx::SongWorld { shader: world.shader.take(), rows: world.sheet.rows, pixels: std::mem::take(&mut world.sheet.pixels) });
+                (world.plan(&song), Some(super::story::StoryFx::new(world, &song)))
+            }
+            Some(Err(e)) => {
+                ctx.toast(format!("This song's own effects could not be shown: {e}"));
+                (plan_worlds(&song, None), None)
+            }
+            None => (plan_worlds(&song, None), None),
+        };
         Play { session, song_idx: opts.song, fx, wrong_flash: [0.0; 128], key_energy: [0.0; 128], frame_hits: Vec::new(), results_age: None, timing: None, recorded: false, stored_misses, unsaved: false, shocks: Vec::new(), backing, backing_ready, backing_loaded: false, beats: None, beat_t: f64::MIN, intro: Some(0.0), has_cover, menu_hidden: false, sections, world_idx: 0, world_prev: (0, [0; 4]), world_prev_energy: 0.0, wipe: 1.0, swing: 0.0, drop_age: 99.0, stamp: 0, pops: Vec::new(), pop_n: 0, story }
     }
 
@@ -199,7 +212,9 @@ impl Play {
             match self.backing_ready.lock().unwrap().take() {
                 Some(Ok(beats)) => {
                     self.backing_loaded = true;
-                    self.sections = plan_worlds(&self.session.song, Some((&beats, offset)));
+                    if self.story.is_none() {
+                        self.sections = plan_worlds(&self.session.song, Some((&beats, offset)));
+                    }
                     self.world_idx = self.world_idx.min(self.sections.len().saturating_sub(1));
                     self.beats = Some(beats);
                 }
@@ -258,9 +273,22 @@ impl Play {
     }
 
     /// Runs a song's own world: the piano's accents take the place of a drum track.
-    fn update_story(&mut self, ctx: &Ctx, dt: f32) {
+    fn update_story(&mut self, ctx: &mut Ctx, dt: f32) {
         let Some(sec) = self.sections.get(self.world_idx).copied() else { return };
+        // The graphics card may have turned the song's backdrops down; go back to the usual worlds.
+        if let Some(e) = ctx.cv.song_world_failed.take() {
+            ctx.toast("This song's own effects could not be shown on this computer".to_string());
+            note_trouble(ctx, &e);
+            self.story = None;
+            self.sections = plan_worlds(&self.session.song, self.beats.as_deref().zip(self.backing));
+            self.world_idx = 0;
+            return;
+        }
         let Some(st) = self.story.as_mut() else { return };
+        if let Some(e) = st.trouble.take() {
+            ctx.toast("Some of this song's animations could not be shown".to_string());
+            note_trouble(ctx, &e);
+        }
         let running = !self.session.paused && self.intro.is_none();
         st.update(if self.session.paused { 0.0 } else { dt }, sec.energy);
         let struck = st.accents_until(self.session.time);
@@ -279,19 +307,29 @@ impl Play {
         }
     }
 
+    /// What a song's own world needs to know to draw this frame.
+    fn story_now(&self, ctx: &Ctx, hit_y: f32) -> super::story::Now {
+        let (t, song) = (self.session.time, &self.session.song);
+        let b = song.bar_of(t.max(0.0));
+        let b0 = song.bars.get(b).copied().unwrap_or(0.0);
+        let b1 = song.bars.get(b + 1).copied().unwrap_or(b0 + 2.0);
+        let bar = ((t - b0) / (b1 - b0).max(0.1)).clamp(0.0, 0.999) as f32;
+        super::story::Now { w: ctx.cv.w, hit_y, time: ctx.time, beat: (bar * 2.0).fract(), wipe: self.wipe, k: ctx.store.settings.fx.min(1.2) }
+    }
+
     /// Tells a song's own world that a key sounded.
-    fn story_note(&mut self, pitch: u8, hand: Hand, vel: u8, w: f32, hit_y: f32, k: f32) {
-        let scene = self.sections.get(self.world_idx).map_or(0, |s| s.scene);
-        if let Some(st) = self.story.as_mut() {
-            let (x, kw, _) = key_rect(pitch, w);
-            st.note(x + kw * 0.5, kw, w, hit_y, pitch, hand, vel as f32 / 127.0, scene, k);
+    fn story_note(&mut self, ctx: &Ctx, pitch: u8, hand: Hand, vel: u8, hit_y: f32) {
+        let now = self.story_now(ctx, hit_y);
+        if let (Some(st), Some(sec)) = (self.story.as_mut(), self.sections.get(self.world_idx)) {
+            let (x, kw, _) = key_rect(pitch, now.w);
+            st.note(x + kw * 0.5, kw, pitch, hand, vel as f32 / 127.0, &now, sec);
         }
     }
 
     /// A world colour of the section playing now (0..3), or the theme's when worlds are off.
     fn world_color(&self, k: usize) -> C {
         match self.sections.get(self.world_idx) {
-            Some(sec) => hex(crate::worlds::PALETTES[sec.palette][k % 4]),
+            Some(sec) => hex(sec.colors[k % 4]),
             None => if k % 2 == 0 { crate::theme::a() } else { crate::theme::b() },
         }
     }
@@ -328,14 +366,15 @@ impl Play {
         let bar = (((t - b0) / (b1 - b0).max(0.1)).clamp(0.0, 0.999)) as f32;
         let kick = self.fx.zoom.min(1.0);
         let k = ctx.store.settings.fx.min(1.2);
-        if let Some(st) = &self.story {
-            st.draw_back(&mut ctx.cv, &sec, hit_y, ctx.time, (bar * 2.0).fract(), self.wipe, k);
+        let now = self.story_now(ctx, hit_y);
+        if let Some(st) = self.story.as_mut() {
+            st.draw_back(&mut ctx.cv, &now, &sec);
             if ctx.store.settings.kana && self.intro.is_none() {
                 st.draw_name(&mut ctx.cv, &sec, hit_y);
             }
             return;
         }
-        let pal = crate::worlds::PALETTES[sec.palette].map(hex);
+        let pal = sec.colors.map(hex);
         let local = (t - sec.start.max(0.0)).max(0.0) as f32;
         let cv = &mut ctx.cv;
         let (cx, cy) = (w * 0.5, hit_y * 0.48);
@@ -382,18 +421,19 @@ impl Play {
         }
         let t = self.session.time;
         let i = crate::worlds::at(&self.sections, t);
-        let pal = |s: &crate::worlds::Section| crate::worlds::PALETTES[s.palette];
+        let pal = |s: &crate::worlds::Section| s.colors;
         if i != self.world_idx {
             let old = self.sections[self.world_idx.min(self.sections.len() - 1)];
             self.world_prev = (old.scene, pal(&old));
             self.world_idx = i;
             self.wipe = 0.0;
             self.world_prev_energy = old.energy;
+            let hit_y = ctx.fp.steady * ctx.cv.h;
+            let now = self.story_now(ctx, hit_y);
             if let Some(st) = self.story.as_mut() {
                 st.place_changed();
                 if self.sections[i].drop && self.intro.is_none() && ctx.store.settings.beat_fx {
-                    let hit_y = ctx.fp.steady * ctx.cv.h;
-                    st.drop(ctx.cv.w, hit_y, self.sections[i].scene, ctx.store.settings.fx.min(1.2));
+                    st.drop(&now, &self.sections[i]);
                     let col = hex(pal(&self.sections[i])[0]);
                     self.fx.quake(ctx.cv.w * 0.5, hit_y - 40.0, ctx.cv.w, col);
                 }
@@ -490,7 +530,7 @@ impl Play {
                     self.frame_hits.push((x + kw * 0.5, color));
                     self.shocks.push((x + kw * 0.5, kw, 0.0, color, j == Judgment::Perfect));
                     let (p, hand, vel) = (n.pitch, n.hand, n.vel);
-                    self.story_note(p, hand, vel, w, hit_y, ctx.store.settings.fx.min(1.2));
+                    self.story_note(ctx, p, hand, vel, hit_y);
                     self.timing = if j != Judgment::Perfect && self.session.mode == Mode::Play { Some((self.session.last_offset as f32, 0.0)) } else { None };
                 }
                 GameEvent::Miss { idx } => {
@@ -516,7 +556,7 @@ impl Play {
                     let notes = &self.session.song.notes;
                     let end = notes.partition_point(|n| n.start <= now + 0.001);
                     let hand = notes[..end].iter().rev().take(24).find(|n| n.pitch == pitch).map_or(if pitch < 60 { Hand::Left } else { Hand::Right }, |n| n.hand);
-                    self.story_note(pitch, hand, vel, w, hit_y, ctx.store.settings.fx.min(1.2));
+                    self.story_note(ctx, pitch, hand, vel, hit_y);
                     if self.session.mode == Mode::Watch {
                         let (x, kw, _) = key_rect(pitch, w);
                         let col = if pitch >= 60 { crate::theme::b() } else { crate::theme::a() };
@@ -631,7 +671,7 @@ impl Play {
         ctx.fp.progress = self.session.progress();
         self.fx.intensity = ctx.store.settings.fx;
         self.fx.opts = crate::fx::FxOpts::from_settings(&ctx.store.settings);
-        if self.story.is_some() && self.fx.opts.hit_style < 2 {
+        if self.story.as_ref().map_or(false, |s| s.own_hits) && self.fx.opts.hit_style < 2 {
             // Bubbles and ice take the place of the sparks.
             self.fx.opts.hit_style = 2;
         }
@@ -662,6 +702,7 @@ impl Play {
         ctx.cv.shake = self.fx.shake_offset();
         self.draw_decor(ctx, w, hit_y, dt);
 
+        let story_now = self.story_now(ctx, hit_y);
         let s = &self.session;
         let song = s.song.clone();
         let time = s.time;
@@ -675,10 +716,8 @@ impl Play {
             let k = 1.0 + 1.8 * (-a * 13.0).exp();
             let fade = if a < 1.0 { 1.0 } else { (1.4 - a) / 0.4 } * 0.34;
             let size = (h * 0.24 * k).min(w * 0.5);
-            let word = match (&self.story, self.sections.get(self.world_idx)) {
-                (Some(_), Some(sec)) => crate::story::word(sec.scene, true),
-                _ => STAMPS[self.stamp],
-            };
+            let own = self.story.as_ref().zip(self.sections.get(self.world_idx)).and_then(|(st, sec)| st.places.get(sec.palette)).map(|p| p.stamp.as_str());
+            let word = own.filter(|s| !s.is_empty()).unwrap_or(STAMPS[self.stamp]);
             let y = h * 0.40 - size * 0.5;
             let split = 4.0 + 26.0 * (-a * 6.0).exp();
             ctx.cv.text(word, w * 0.5 - split, y, TextStyle::new(size, Font::Display, alpha(hex(0xff2a6a), fade * 0.7)).slant(-0.12).center());
@@ -866,8 +905,8 @@ impl Play {
                 }
             }
         }
-        if let Some(st) = &self.story {
-            st.draw_floor(cv, hit_y, ctx.time, fxk, self.sections[self.world_idx].scene == crate::story::FIRE);
+        if let Some(st) = self.story.as_mut() {
+            st.draw_floor(cv, &story_now, &self.sections[self.world_idx]);
         }
         self.fx.draw_combo(cv, w * 0.5, top_y + (hit_y - top_y) * 0.36, s.combo);
         let heat = if self.fx.opts.fever { ((s.combo as f32 - 20.0) / 40.0).clamp(0.0, 1.0) } else { 0.0 };
@@ -1117,8 +1156,8 @@ impl Play {
         cv.halo(Rect::new(0.0, hit_y - 2.0, w, 4.0), 2.0, 16.0 + 14.0 * down_p, alpha(crate::theme::a(), 0.22 + 0.2 * self.fx.pulse + 0.25 * beat_p));
         cv.rect(Rect::new(-20.0, hit_y - 1.5, w + 40.0, 3.0), 1.5, line);
         self.fx.draw_world(cv, hit_y, top_y);
-        if let Some(st) = &self.story {
-            st.draw_air(cv, hit_y, fxk);
+        if let Some(st) = self.story.as_mut() {
+            st.draw_air(cv, &story_now, &self.sections[self.world_idx]);
         }
         self.fx.draw_calls(cv, w * 0.5, hit_y - 96.0);
         if let Some((off, age)) = self.timing {

@@ -6,7 +6,9 @@
 //!   optional; the offset is where song time zero falls in the recording, in seconds.
 //! - the piano part as a MIDI file (`piano.mid`): the notes the game shows and plays,
 //! - optionally the backing track (the other instruments) as MP3, WAV or M4A,
-//! - optionally cover art (`"cover": "cover.png"`) as PNG or JPEG, shown before the song starts.
+//! - optionally cover art (`"cover": "cover.png"`) as PNG or JPEG, shown before the song starts,
+//! - optionally the song's own world (`"world": "world.zip"`): its places, artwork, effects and
+//!   animations. See `story` and `docs/worlds.md`. Versions of Offbeat before 0.7 pass over it.
 
 use std::io::{Read, Write};
 
@@ -24,6 +26,8 @@ pub struct Package {
     pub backing_offset: f64,
     /// File extension ("png" or "jpg") and bytes of the cover art.
     pub cover: Option<(String, Vec<u8>)>,
+    /// The song's own world, packed (see `story::World::read`).
+    pub world: Option<Vec<u8>>,
 }
 
 /// Picture formats cover art may use.
@@ -33,13 +37,14 @@ pub fn is_package(path: &std::path::Path) -> bool {
     path.extension().and_then(|e| e.to_str()).map_or(false, |e| e.eq_ignore_ascii_case(EXTENSION))
 }
 
-fn member(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str) -> Result<Vec<u8>, String> {
+/// One file out of a zip, refused when it is bigger than `most`.
+pub fn member(zip: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>, name: &str, most: u64) -> Result<Vec<u8>, String> {
     let mut f = zip.by_name(name).map_err(|_| format!("This song package is missing {name}"))?;
-    if f.size() > MAX_MEMBER {
+    if f.size() > most {
         return Err("This song package is too large".into());
     }
     let mut out = Vec::with_capacity(f.size() as usize);
-    f.by_ref().take(MAX_MEMBER).read_to_end(&mut out).map_err(|e| format!("This song package is damaged ({e})"))?;
+    f.by_ref().take(most).read_to_end(&mut out).map_err(|e| format!("This song package is damaged ({e})"))?;
     Ok(out)
 }
 
@@ -51,7 +56,7 @@ fn plain(name: &str) -> Option<&str> {
 impl Package {
     pub fn read(bytes: &[u8]) -> Result<Package, String> {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| "Not an Offbeat song package".to_string())?;
-        let manifest: serde_json::Value = serde_json::from_slice(&member(&mut zip, "song.json")?).map_err(|e| format!("This song package has a broken song.json ({e})"))?;
+        let manifest: serde_json::Value = serde_json::from_slice(&member(&mut zip, "song.json", MAX_MEMBER)?).map_err(|e| format!("This song package has a broken song.json ({e})"))?;
         if manifest["format"].as_str() != Some(FORMAT) {
             return Err("Not an Offbeat song package".into());
         }
@@ -61,7 +66,7 @@ impl Package {
         let title: String = manifest["title"].as_str().unwrap_or("Untitled").chars().filter(|c| !c.is_control()).take(120).collect();
         let title = if title.trim().is_empty() { "Untitled".to_string() } else { title.trim().to_string() };
         let midi_name = plain(manifest["midi"].as_str().unwrap_or("piano.mid")).ok_or("This song package names a bad MIDI file")?;
-        let midi = member(&mut zip, midi_name)?;
+        let midi = member(&mut zip, midi_name, MAX_MEMBER)?;
         let backing = match manifest["backing"].as_str() {
             Some(name) => {
                 let name = plain(name).ok_or("This song package names a bad backing track")?;
@@ -69,7 +74,7 @@ impl Package {
                 if !crate::backing::EXTENSIONS.contains(&ext.as_str()) {
                     return Err("This song package's backing track is not MP3, WAV or M4A".into());
                 }
-                Some((ext, member(&mut zip, name)?))
+                Some((ext, member(&mut zip, name, MAX_MEMBER)?))
             }
             None => None,
         };
@@ -80,12 +85,16 @@ impl Package {
                 if !COVER_EXTENSIONS.contains(&ext.as_str()) {
                     return Err("This song package's cover is not PNG or JPEG".into());
                 }
-                Some((ext, member(&mut zip, name)?))
+                Some((ext, member(&mut zip, name, MAX_MEMBER)?))
             }
             None => None,
         };
+        let world = match manifest["world"].as_str() {
+            Some(name) => Some(member(&mut zip, plain(name).ok_or("This song package names a bad world")?, crate::story::MAX_WORLD)?),
+            None => None,
+        };
         let backing_offset = manifest["backing_offset"].as_f64().filter(|o| o.is_finite()).unwrap_or(0.0);
-        Ok(Package { title, midi, backing, backing_offset, cover })
+        Ok(Package { title, midi, backing, backing_offset, cover, world })
     }
 
     pub fn write(&self) -> Result<Vec<u8>, String> {
@@ -103,6 +112,9 @@ impl Package {
         if let Some((ext, _)) = &self.cover {
             manifest["cover"] = format!("cover.{ext}").into();
         }
+        if self.world.is_some() {
+            manifest["world"] = "world.zip".into();
+        }
         zip.start_file("song.json", deflate).map_err(err)?;
         zip.write_all(serde_json::to_string_pretty(&manifest).unwrap_or_default().as_bytes()).map_err(ioerr)?;
         zip.start_file("piano.mid", deflate).map_err(err)?;
@@ -116,6 +128,10 @@ impl Package {
             zip.start_file(format!("cover.{ext}"), stored).map_err(err)?;
             zip.write_all(bytes).map_err(ioerr)?;
         }
+        if let Some(bytes) = &self.world {
+            zip.start_file("world.zip", stored).map_err(err)?;
+            zip.write_all(bytes).map_err(ioerr)?;
+        }
         Ok(zip.finish().map_err(err)?.into_inner())
     }
 }
@@ -126,14 +142,15 @@ mod tests {
 
     #[test]
     fn round_trips_with_and_without_backing() {
-        let p = Package { title: "Danza".into(), midi: vec![1, 2, 3], backing: Some(("mp3".into(), vec![9; 1000])), backing_offset: 0.77, cover: Some(("png".into(), vec![7; 50])) };
+        let p = Package { title: "Danza".into(), midi: vec![1, 2, 3], backing: Some(("mp3".into(), vec![9; 1000])), backing_offset: 0.77, cover: Some(("png".into(), vec![7; 50])), world: Some(vec![5; 40]) };
         let q = Package::read(&p.write().unwrap()).unwrap();
+        assert_eq!(q.world.as_ref().unwrap(), &vec![5; 40]);
         assert_eq!(q.cover.as_ref().unwrap(), &("png".to_string(), vec![7; 50]));
         assert_eq!((q.title.as_str(), q.midi.as_slice(), q.backing_offset), ("Danza", &[1u8, 2, 3][..], 0.77));
         assert_eq!(q.backing.unwrap(), ("mp3".to_string(), vec![9; 1000]));
-        let p = Package { title: "Solo".into(), midi: vec![4], backing: None, backing_offset: 0.0, cover: None };
+        let p = Package { title: "Solo".into(), midi: vec![4], backing: None, backing_offset: 0.0, cover: None, world: None };
         let q = Package::read(&p.write().unwrap()).unwrap();
-        assert!(q.backing.is_none() && q.cover.is_none());
+        assert!(q.backing.is_none() && q.cover.is_none() && q.world.is_none());
     }
 
     #[test]

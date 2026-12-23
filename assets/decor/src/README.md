@@ -9,6 +9,6 @@ used by the game.
 | ring, hexring, shard, sparkle, tile, orb | VectorCraft | `*.svg`, rendered with `vectorcraft-cli convert X.svg X.png --width 256 --background transparent` |
 | burst_00..15, shock_00..15 | EffectCraft | `fx.jsx` builds `fx.ecproj`; each frame is `effectcraft-cli render-frame --project fx.ecproj --comp burst --frame N --transparent` |
 | mandala_00..15, ripple_00..15, glyph_00..15 | AniCraft | `anicraft_flipbooks.py OUTDIR` writes command scripts; `anicraft-cli run DOC.anicraft SCRIPT.json` builds the document and exports its frames; `*.anicraft` are the documents |
-| jelly_00..15, koi_00..15, snow_00..15, shatter_00..15 | Python and Pillow | `python3 story_art.py`. Used only by the songs with worlds of their own |
+| jelly_00..15, koi_00..15, snow_00..15, shatter_00..15 | Python and Pillow | `python3 story_art.py`. Not part of the game: they go into `worlds/drowning-love/art` and `worlds/frostbound/art`, and travel in those songs' `.ob` files |
 
 Flipbooks are 16 frames at 16 fps. Mandala, ripple, jelly and koi loop seamlessly; burst, shock, glyph, snow and shatter play once.

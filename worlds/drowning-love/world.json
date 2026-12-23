@@ -1,0 +1,79 @@
+{
+  "format": "offbeat-world",
+  "version": 1,
+  "length": 103.2,
+  "own_hits": true,
+  "places": {
+    "shore": {
+      "scene": 10,
+      "colors": ["#8fb8ff", "#3a6ea8", "#061428", "#fff0d0"],
+      "name": "泡沫"
+    },
+    "sink": {
+      "scene": 11,
+      "colors": ["#4fe0ff", "#1b7fd0", "#031b3a", "#e8ffff"],
+      "name": "溺愛"
+    },
+    "abyss": {
+      "scene": 12,
+      "colors": ["#38ffd8", "#7a5cff", "#01060f", "#ff8ad0"],
+      "name": "深海",
+      "spin": 0.006
+    },
+    "fire": {
+      "scene": 13,
+      "colors": ["#ff5a2a", "#ffb03a", "#0a0818", "#fff0b0"],
+      "name": "火祭"
+    },
+    "maelstrom": {
+      "scene": 14,
+      "colors": ["#2fb8ff", "#ff3d6e", "#020a1c", "#ffffff"],
+      "name": "渦潮",
+      "spin": -0.02
+    }
+  },
+  "sections": [
+    { "at": 0, "place": "shore", "power": 0.2 },
+    { "at": 12, "place": "sink", "power": 0.4 },
+    { "at": 24, "place": "abyss", "power": 0.45 },
+    { "at": 36, "place": "sink", "power": 0.65 },
+    { "at": 48, "place": "shore", "power": 0.35 },
+    { "at": 54, "place": "sink", "power": 0.5 },
+    { "at": 58.5, "place": "abyss", "power": 0.25 },
+    { "at": 79.2, "place": "fire", "power": 0.85, "drop": true },
+    { "at": 88.2, "place": "maelstrom", "power": 1, "drop": true },
+    { "at": 91.2, "place": "sink", "power": 0.45 },
+    { "at": 97.2, "place": "shore", "power": 0.2 }
+  ],
+  "art": {
+    "jelly": 16,
+    "koi": 16
+  },
+  "particles": {
+    "bubble": {
+      "look": "bubble",
+      "scatter": 16,
+      "vx": [-45, 45],
+      "vy": [-330, -70],
+      "life": [0.8, 2.4],
+      "size": [3, 12],
+      "grow": [0.7, 1.2],
+      "drag": [1.5, 0],
+      "gravity": -60,
+      "wobble": [90, 5],
+      "opacity": 0.75
+    },
+    "flame": {
+      "look": "spark",
+      "scatter": 14,
+      "vx": [-60, 60],
+      "vy": [-480, -150],
+      "life": [0.4, 1.2],
+      "size": [3, 8],
+      "grow": [1.6, 0.6],
+      "drag": [0, 0.9],
+      "wobble": [300, 9],
+      "ramp": ["#fff0b0", "#ff4010"]
+    }
+  }
+}
