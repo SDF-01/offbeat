@@ -80,7 +80,7 @@ Each one is graded by level, so there is always a next step.
 
 | You have | Offbeat does |
 |---|---|
-| **An Offbeat song** (`.ob`) | Installs the piano part together with its backing track. Drop it on the window or double-click it. |
+| **An Offbeat song** (`.ob`) | Installs the piano part together with its backing track, cover art and its own effects. Drop it on the window or double-click it. |
 | **A MIDI file** | Plays it as written. Drop it on the window. |
 | **MusicXML** (`.musicxml`, `.mxl`) | Reads both staves into left and right hands. |
 | **A PDF or photo of sheet music** | Reads the page into a playable song. Clean printed scores work best. |
@@ -93,7 +93,7 @@ A song can carry a recording of the other instruments. Press **Esc** while playi
 
 With a backing track playing, **beat effects** follow the music: the highway jolts on kicks, the picture flickers on snares, and drops set off a quake. The keyboard never moves. **Song worlds** give every section of a song (each eight bars, and each drop) its own backdrop, colours and camera move. A new world opens out of the centre. Both can be turned off in Options.
 
-An `.ob` file is a zip holding `song.json` (`format: "offbeat-song"`, `version`, `title`, `midi`, `backing`, `backing_offset` in seconds, `cover`), the piano part as `piano.mid`, the backing track as MP3, WAV or M4A, and optional cover art (PNG or JPEG) shown before the song starts.
+An `.ob` file is a zip holding `song.json` (`format: "offbeat-song"`, `version`, `title`, `midi`, `backing`, `backing_offset` in seconds, `cover`, `world`), the piano part as `piano.mid`, the backing track as MP3, WAV or M4A, and optional cover art (PNG or JPEG) shown before the song starts. It can also carry the song's **own world** as `world.zip`: backdrops, artwork and animation made for that song, timed to its sections. [How to make one](docs/worlds.md).
 
 Imported audio can become a **piano arrangement** (melody over a flowing left hand) or the **exact notes** it heard.
 

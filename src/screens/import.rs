@@ -122,7 +122,7 @@ impl Import {
                 self.job = None;
                 match done.and_then(|path| ctx.store.add_song(&path)) {
                     Ok(i) => {
-                        ctx.toast(format!("Added \"{}\"", ctx.store.songs[i].title));
+                        ctx.toast(ctx.store.added_message(i));
                         nav = Nav::Library;
                     }
                     Err(e) => self.error = Some(e),
@@ -214,7 +214,7 @@ fn install_song(ctx: &mut Ctx, path: &std::path::Path) -> Option<Nav> {
     }
     match ctx.store.add_song(path) {
         Ok(i) => {
-            ctx.toast(format!("Added \"{}\"", ctx.store.songs[i].title));
+            ctx.toast(ctx.store.added_message(i));
             crate::screens::library::remember(i);
             Some(Nav::Library)
         }

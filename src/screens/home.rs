@@ -45,7 +45,7 @@ impl Home {
                     match ctx.store.add_song(&path) {
                         Ok(i) => {
                             any = true;
-                            ctx.toast(format!("Added \"{}\"", ctx.store.songs[i].title));
+                            ctx.toast(ctx.store.added_message(i));
                         }
                         Err(e) => ctx.toast(e),
                     }

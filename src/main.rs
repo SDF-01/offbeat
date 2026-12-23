@@ -422,8 +422,7 @@ impl Running {
             },
             WindowEvent::DroppedFile(path) => match ctx.store.add_song(&path) {
                 Ok(i) => {
-                    let title = ctx.store.songs[i].title.clone();
-                    ctx.toast(format!("Added \"{title}\""));
+                    ctx.toast(ctx.store.added_message(i));
                     if let Screen::Library(l) = &mut self.screen {
                         l.select(i);
                     }
@@ -506,8 +505,7 @@ impl ApplicationHandler for App {
         if let Some(path) = args.get(1).map(std::path::PathBuf::from).filter(|p| p.is_file()) {
             match running.ctx.store.add_song(&path) {
                 Ok(i) => {
-                    let title = running.ctx.store.songs[i].title.clone();
-                    running.ctx.toast(format!("Added \"{title}\""));
+                    running.ctx.toast(running.ctx.store.added_message(i));
                     let mut l = Library::new(None);
                     l.select(i);
                     running.screen = Screen::Library(l);
@@ -626,6 +624,24 @@ fn main() {
             }
             let _ = std::fs::write(format!("{out}.txt"), lines.join("\n"));
         }
+        return;
+    }
+    // `offbeat --pack-world <folder> <song.ob> <out.ob>` puts a folder of world files (see
+    // docs/worlds.md) into a song package. If something is wrong with them, nothing is written
+    // but the reason, in `<out.ob>.txt`.
+    if let Some(i) = args.iter().position(|a| a == "--pack-world") {
+        let (Some(folder), Some(from), Some(out)) = (args.get(i + 1), args.get(i + 2), args.get(i + 3)) else { std::process::exit(2) };
+        let done = story::World::pack_folder(std::path::Path::new(folder)).and_then(|world| {
+            let mut pkg = package::Package::read(&std::fs::read(from).map_err(|e| format!("Could not open {from} ({e})"))?)?;
+            pkg.world = Some(world);
+            std::fs::write(out, pkg.write()?).map_err(|e| format!("Could not write {out} ({e})"))
+        });
+        let log = format!("{out}.txt");
+        if let Err(e) = done {
+            let _ = std::fs::write(log, e);
+            std::process::exit(1);
+        }
+        let _ = std::fs::remove_file(log);
         return;
     }
     // `offbeat --mcp`: serve the Model Context Protocol on stdin/stdout instead of opening a window.

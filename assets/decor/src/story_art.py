@@ -1,11 +1,13 @@
 """Draws the art for the songs with worlds of their own (Drowning Love, Frostbound):
 jelly (a pulsing jellyfish), koi (a swimming koi, facing right), snow (an ice crystal growing)
-and shatter (ice bursting apart). 16 frames each, white on clear, 256 px.
+and shatter (ice bursting apart). 16 frames each, white on clear, 256 px. They go into each
+song's folder in worlds/, which is packed into its .ob (see docs/worlds.md).
 Run from anywhere: python3 assets/decor/src/story_art.py   (needs Pillow)"""
 import math, os, random
 from PIL import Image, ImageDraw, ImageFilter
 
-OUT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+WORLDS = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../worlds"))
+OWNER = {"jelly": "drowning-love", "koi": "drowning-love", "snow": "frostbound", "shatter": "frostbound"}
 N, CELL, SS = 16, 256, 4
 S = CELL * SS
 TAU = math.tau
@@ -49,7 +51,7 @@ class Pic:
         else:
             a = a.resize((CELL, CELL), Image.LANCZOS)
         white = Image.new("L", (CELL, CELL), 255)
-        Image.merge("RGBA", (white, white, white, a)).save(os.path.join(OUT, name + ".png"), optimize=True)
+        Image.merge("RGBA", (white, white, white, a)).save(os.path.join(WORLDS, OWNER[name.split("_")[0]], "art", name + ".png"), optimize=True)
 
 
 def jelly(f):

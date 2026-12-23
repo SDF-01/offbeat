@@ -6,6 +6,12 @@
 
 Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may show "Windows protected your PC" the first time: choose **More info**, then **Run anyway**.
 
+## New in 0.7.0
+
+- **Songs bring their own effects.** An `.ob` file can now carry a whole world for its song: backdrops, artwork, colours, section times and animation. Add the file and the effects are there, with no new version of Offbeat needed for each song. `docs/worlds.md` explains how to make one.
+- **Drowning Love and Frostbound now carry their worlds in their `.ob` files** instead of inside the game. If you already have them, add the new `.ob` files once.
+- Worlds from other people can only draw. They cannot reach your files or the network, and one that does not work is switched off while the song plays on. **Save as .ob** includes a song's world. Older `.ob` files work as before.
+
 ## New in 0.6.0
 
 - **Drowning Love has its own world.** A shrine gate stands in a moonlit sea, then you sink: light shafts, jellyfish that pulse on the beat, a whale passing in the deep. The key change sets the shore on fire, and the peak pulls you into a whirlpool. Every note drops rings in the water and lets bubbles go. A red thread ties your two hands together, two koi circle each other, and the thread draws a heart when the song breaks open.

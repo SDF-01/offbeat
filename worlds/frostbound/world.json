@@ -1,0 +1,82 @@
+{
+  "format": "offbeat-world",
+  "version": 1,
+  "length": 192.0,
+  "own_hits": true,
+  "places": {
+    "lake": {
+      "scene": 15,
+      "colors": ["#a8d4ff", "#5a86d8", "#050b1e", "#f4f8ff"],
+      "name": "氷結"
+    },
+    "cathedral": {
+      "scene": 16,
+      "colors": ["#7fe8ff", "#9a7bff", "#060a24", "#ffffff"],
+      "name": "絶対零度",
+      "spin": 0.004,
+      "drift": 0.004
+    },
+    "blizzard": {
+      "scene": 17,
+      "colors": ["#c8e4ff", "#4a78c0", "#0a1428", "#ffffff"],
+      "name": "吹雪"
+    },
+    "aurora": {
+      "scene": 18,
+      "colors": ["#50ffc0", "#b070ff", "#040a1c", "#f0fbff"],
+      "name": "極光",
+      "stamp": "砕氷"
+    }
+  },
+  "sections": [
+    { "at": 0, "place": "lake", "power": 0.2 },
+    { "at": 15.4, "place": "cathedral", "power": 0.35 },
+    { "at": 35, "place": "blizzard", "power": 0.5 },
+    { "at": 41.6, "place": "lake", "power": 0.3 },
+    { "at": 46.3, "place": "cathedral", "power": 0.45 },
+    { "at": 79, "place": "blizzard", "power": 0.7 },
+    { "at": 87.9, "place": "aurora", "power": 0.5 },
+    { "at": 99.1, "place": "blizzard", "power": 0.75 },
+    { "at": 112.1, "place": "cathedral", "power": 0.8 },
+    { "at": 123.7, "place": "blizzard", "power": 0.9, "drop": true },
+    { "at": 128.8, "place": "lake", "power": 0.15 },
+    { "at": 133.9, "place": "blizzard", "power": 1, "drop": true },
+    { "at": 139, "place": "aurora", "power": 0.85, "drop": true },
+    { "at": 154.5, "place": "cathedral", "power": 0.5 },
+    { "at": 170.8, "place": "lake", "power": 0.08 },
+    { "at": 173.7, "place": "cathedral", "power": 0.25 },
+    { "at": 178.3, "place": "blizzard", "power": 0.9, "drop": true },
+    { "at": 180.9, "place": "aurora", "power": 0.5 },
+    { "at": 185.9, "place": "lake", "power": 0.1 }
+  ],
+  "art": {
+    "snow": 16,
+    "shatter": 16
+  },
+  "particles": {
+    "flake": {
+      "look": "sprite",
+      "art": "snow",
+      "frames": [4, 15],
+      "quick": 0.333,
+      "vx": [-90, 90],
+      "vy": [-190, -40],
+      "life": [0.7, 1.6],
+      "size": [22, 58],
+      "spin": [-1.5, 1.5],
+      "drag": [1.2, 1.4],
+      "wind": 350,
+      "fall": 60,
+      "opacity": 0.8
+    },
+    "shard": {
+      "look": "sliver",
+      "angle": [-3.02, -0.12],
+      "speed": [180, 700],
+      "life": [0.45, 1.05],
+      "size": [4, 13],
+      "spin": [-11, 11],
+      "gravity": 900
+    }
+  }
+}

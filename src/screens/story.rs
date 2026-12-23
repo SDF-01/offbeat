@@ -1,24 +1,48 @@
-//! The moving things in a song's own world (see `crate::story`): jellyfish, koi, bubbles and
-//! the red thread between the hands in Drowning Love; snow, ice growing on the keys and
-//! breaking glass in Frostbound. The places themselves are drawn by `gfx/story.wgsl`.
+//! Plays a song's own world (see `crate::story`): runs its little script, which draws the
+//! moving things, and flies its particles. The places themselves are drawn by its shader.
+//!
+//! The script comes from whoever made the song, so it is kept to drawing: it cannot load
+//! anything, wait, or run for long, and if it goes wrong it is switched off and the song
+//! plays on.
 
-use crate::decor::Art;
 use crate::gfx::text::Font;
 use crate::gfx::{alpha, glow, hex, mix, Canvas, Rect, TextStyle, C, WHITE};
-use crate::song::Hand;
-use crate::story::{self, Tale};
-use crate::worlds::{Section, PALETTES};
+use crate::song::{Hand, Song};
+use crate::story::{self, Look, Particle, Place, Sheet, World};
+use crate::worlds::Section;
+use rhai::packages::Package;
+use rhai::{CallFnOptions, Dynamic, Engine, EvalAltResult, Map, Scope, AST};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
-    Bubble,
-    Flame,
-    Flake,
-    Shard,
+/// Shapes one frame of a script may draw, and particles in the air at once.
+const MAX_SHAPES: usize = 6000;
+const MAX_BITS: usize = 700;
+/// Steps a script may take in one call.
+const MAX_STEPS: u64 = 400_000;
+
+enum Shape {
+    Sprite([f32; 4], f32, f32, f32, f32, C),
+    Decor(crate::decor::Art, usize, f32, f32, f32, f32, C),
+    Spark(f32, f32, f32, f32, f32, C, C),
+    Line((f32, f32), (f32, f32), f32, C, C),
+    Ring(f32, f32, f32, f32, C),
+    Halo(Rect, f32, f32, C),
+    Block(Rect, f32, C, C),
+    Text(String, f32, f32, f32, C),
+}
+
+/// What a script has asked for during one call.
+struct Board {
+    sheet: Sheet,
+    kinds: Vec<(String, Particle)>,
+    shapes: Vec<Shape>,
+    bits: Vec<Bit>,
+    seed: u32,
 }
 
 struct Bit {
-    kind: Kind,
+    kind: usize,
     x: f32,
     y: f32,
     vx: f32,
@@ -31,21 +55,143 @@ struct Bit {
     col: C,
 }
 
-/// Ice that has grown over a struck key: centre, key width, height, age, lean.
-struct Spike {
-    x: f32,
-    kw: f32,
-    tall: f32,
-    age: f32,
-    lean: f32,
-    broke: bool,
+type Fail = Box<EvalAltResult>;
+/// A colour, as scripts hold it.
+#[derive(Clone, Copy)]
+struct Ink(C);
+
+/// Any number a script passes, whole or not. What is not a sensible number counts as 0.
+fn num(d: &Dynamic) -> f32 {
+    let v = d.as_float().map(|f| f as f32).or_else(|_| d.as_int().map(|i| i as f32)).unwrap_or(0.0);
+    if v.is_finite() { v.clamp(-1e6, 1e6) } else { 0.0 }
 }
 
-const SPIKE_LIFE: f32 = 0.75;
-const THREAD: u32 = 0xff2038;
+fn hash1(n: f32) -> f32 {
+    ((n * 12.9898).sin() * 43758.547).fract().abs()
+}
+
+impl Board {
+    fn rand(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        (self.seed >> 8) as f32 / 16_777_216.0
+    }
+
+    fn put(&mut self, s: Shape) -> Result<(), Fail> {
+        if self.shapes.len() >= MAX_SHAPES {
+            return Err("too many shapes in one frame".into());
+        }
+        self.shapes.push(s);
+        Ok(())
+    }
+
+    fn sprite(&mut self, name: &str, frame: i64, p: [f32; 4], col: C) -> Result<(), Fail> {
+        let [x, y, size, turn] = p;
+        if let Some(uv) = self.sheet.uv(name, frame) {
+            return self.put(Shape::Sprite(uv, x, y, size, turn, col));
+        }
+        match crate::decor::Art::ALL.into_iter().find(|a| a.name() == name) {
+            Some(a) => self.put(Shape::Decor(a, frame.rem_euclid(a.frames() as i64) as usize, x, y, size, turn, col)),
+            None => Err(format!("there is no picture called \"{name}\"").into()),
+        }
+    }
+
+    fn throw(&mut self, kind: &str, x: f32, y: f32, n: usize, power: f32, col: C) -> Result<(), Fail> {
+        let kind = self.kinds.iter().position(|k| k.0 == kind).ok_or_else(|| format!("there is no particle called \"{kind}\""))?;
+        let p = self.kinds[kind].1.clone();
+        for _ in 0..n.min(MAX_BITS) {
+            let mut pick = |r: [f32; 2]| r[0] + (r[1] - r[0]) * self.rand();
+            let (vx, vy) = match p.angle {
+                Some(a) => {
+                    let (a, v) = (pick(a), pick(p.speed));
+                    (a.cos() * v, a.sin() * v)
+                }
+                None => (pick(p.vx), pick(p.vy)),
+            };
+            // Mostly small, a few big.
+            let big = pick([0.0, 1.0]).powi(2);
+            let bit = Bit { kind, x: x + pick([-0.5, 0.5]) * p.scatter, y, vx: vx * power, vy: vy * power, age: 0.0, life: pick(p.life).max(0.02), size: p.size[0] + (p.size[1] - p.size[0]) * big, turn: pick([0.0, 6.28]), spin: pick(p.spin), col };
+            self.bits.push(bit);
+        }
+        if self.bits.len() > MAX_BITS {
+            let cut = self.bits.len() - MAX_BITS;
+            self.bits.drain(0..cut);
+        }
+        Ok(())
+    }
+}
+
+/// The language scripts are written in: arithmetic, lists and maps, and the drawing calls.
+fn engine(board: &Rc<RefCell<Board>>) -> Engine {
+    let mut e = Engine::new_raw();
+    // Picked one by one: the standard set also has `sleep`.
+    rhai::packages::ArithmeticPackage::new().register_into_engine(&mut e);
+    rhai::packages::LogicPackage::new().register_into_engine(&mut e);
+    rhai::packages::BasicMathPackage::new().register_into_engine(&mut e);
+    rhai::packages::BasicIteratorPackage::new().register_into_engine(&mut e);
+    rhai::packages::BasicArrayPackage::new().register_into_engine(&mut e);
+    rhai::packages::BasicMapPackage::new().register_into_engine(&mut e);
+    rhai::packages::BasicStringPackage::new().register_into_engine(&mut e);
+    e.disable_symbol("eval");
+    e.set_max_operations(MAX_STEPS).set_max_call_levels(16).set_max_expr_depths(64, 64).set_max_array_size(2000).set_max_map_size(400).set_max_string_size(2000).set_max_variables(400).set_max_functions(200);
+
+    e.register_type_with_name::<Ink>("Color");
+    e.register_fn("hex", |s: &str| -> Result<Ink, Fail> { u32::from_str_radix(s.trim_start_matches('#'), 16).map(|v| Ink(hex(v))).map_err(|_| format!("\"{s}\" is not a colour").into()) });
+    e.register_fn("mix", |a: Ink, b: Ink, t: Dynamic| Ink(mix(a.0, b.0, num(&t))));
+    e.register_fn("mix", |a: f64, b: f64, t: f64| a + (b - a) * t);
+    e.register_fn("fade", |a: Ink, t: Dynamic| Ink(alpha(a.0, num(&t).max(0.0))));
+    e.register_fn("glow", |a: Ink, t: Dynamic| Ink(glow(a.0, num(&t).clamp(0.0, 8.0))));
+    e.register_fn("fract", |a: f64| a.fract());
+    e.register_fn("hash", |a: Dynamic| hash1(num(&a)) as f64);
+    e.register_fn("clamp", |v: Dynamic, a: Dynamic, b: Dynamic| num(&v).max(num(&a)).min(num(&b)) as f64);
+    e.register_fn("atan2", |y: f64, x: f64| y.atan2(x));
+    let b = board.clone();
+    e.register_fn("rand", move || b.borrow_mut().rand() as f64);
+    let b = board.clone();
+    e.register_fn("sprite", move |name: &str, frame: Dynamic, x: Dynamic, y: Dynamic, size: Dynamic, turn: Dynamic, c: Ink| b.borrow_mut().sprite(name, num(&frame).floor() as i64, [num(&x), num(&y), num(&size), num(&turn)], c.0));
+    let b = board.clone();
+    e.register_fn("spark", move |x: Dynamic, y: Dynamic, r: Dynamic, stretch: Dynamic, turn: Dynamic, core: Ink, edge: Ink| b.borrow_mut().put(Shape::Spark(num(&x), num(&y), num(&r), num(&stretch), num(&turn), core.0, edge.0)));
+    let b = board.clone();
+    e.register_fn("line", move |x0: Dynamic, y0: Dynamic, x1: Dynamic, y1: Dynamic, width: Dynamic, core: Ink, edge: Ink| b.borrow_mut().put(Shape::Line((num(&x0), num(&y0)), (num(&x1), num(&y1)), num(&width), core.0, edge.0)));
+    let b = board.clone();
+    e.register_fn("ring", move |x: Dynamic, y: Dynamic, r: Dynamic, width: Dynamic, c: Ink| b.borrow_mut().put(Shape::Ring(num(&x), num(&y), num(&r), num(&width), c.0)));
+    let b = board.clone();
+    e.register_fn("halo", move |x: Dynamic, y: Dynamic, w: Dynamic, h: Dynamic, round: Dynamic, soft: Dynamic, c: Ink| b.borrow_mut().put(Shape::Halo(Rect::new(num(&x), num(&y), num(&w), num(&h)), num(&round), num(&soft), c.0)));
+    let b = board.clone();
+    e.register_fn("block", move |x: Dynamic, y: Dynamic, w: Dynamic, h: Dynamic, round: Dynamic, top: Ink, bottom: Ink| b.borrow_mut().put(Shape::Block(Rect::new(num(&x), num(&y), num(&w), num(&h)), num(&round), top.0, bottom.0)));
+    let b = board.clone();
+    e.register_fn("write", move |s: &str, x: Dynamic, y: Dynamic, size: Dynamic, c: Ink| b.borrow_mut().put(Shape::Text(s.chars().take(60).collect(), num(&x), num(&y), num(&size).clamp(4.0, 400.0), c.0)));
+    let b = board.clone();
+    e.register_fn("emit", move |kind: &str, x: Dynamic, y: Dynamic, n: Dynamic, power: Dynamic, c: Ink| b.borrow_mut().throw(kind, num(&x), num(&y), num(&n).max(0.0) as usize, num(&power), c.0));
+    e
+}
+
+struct Actors {
+    engine: Engine,
+    ast: AST,
+    /// What the script remembers between calls (`this`).
+    state: Dynamic,
+}
+
+/// The moment being drawn, as scripts see it.
+#[derive(Clone, Copy)]
+pub struct Now {
+    pub w: f32,
+    /// Height of the hit line, where the keys begin.
+    pub hit_y: f32,
+    pub time: f32,
+    /// 0..1 through the beat.
+    pub beat: f32,
+    /// 0..1 as this place opens over the last one.
+    pub wipe: f32,
+    /// Effects level.
+    pub k: f32,
+}
 
 pub struct StoryFx {
-    pub tale: Tale,
+    pub places: Vec<Place>,
+    pub own_hits: bool,
     /// Where the piano strikes hard, and how far through them the song has got.
     accents: Vec<(f64, f32)>,
     heard: f64,
@@ -54,44 +200,89 @@ pub struct StoryFx {
     next_hit: usize,
     /// Decaying 0..1 after an accent.
     pub ping: f32,
-    bits: Vec<Bit>,
-    spikes: Vec<Spike>,
-    /// The two ends of the red thread (left hand, right hand): x, where it is heading, warmth.
-    ends: [(f32, f32, f32); 2],
-    pluck: f32,
     /// Seconds since the last break, and since the place last changed.
     since_drop: f32,
     since_place: f32,
-    /// Height of the hit line, where the keys begin.
-    floor: f32,
-    seed: u32,
-}
-
-fn h1(n: f32) -> f32 {
-    ((n * 12.9898).sin() * 43758.547).fract().abs()
+    dt: f32,
+    board: Rc<RefCell<Board>>,
+    actors: Option<Actors>,
+    /// What went wrong with the script, to be told once.
+    pub trouble: Option<String>,
 }
 
 impl StoryFx {
-    pub fn new(tale: Tale, song: &crate::song::Song) -> Self {
-        StoryFx { tale, accents: story::accents(&song.notes), heard: f64::MIN, hits: crate::gfx::NO_HITS, next_hit: 0, ping: 0.0, bits: Vec::new(), spikes: Vec::new(), ends: [(0.0, 0.0, 0.0); 2], pluck: 0.0, since_drop: 99.0, since_place: 0.0, floor: 600.0, seed: 0x2545_f491 }
+    /// Takes a world to play. Its shader and artwork go to the renderer separately.
+    pub fn new(world: World, song: &Song) -> Self {
+        let sheet = world.sheet;
+        let board = Rc::new(RefCell::new(Board { sheet, kinds: world.particles, shapes: Vec::new(), bits: Vec::new(), seed: 0x2545_f491 }));
+        let mut fx = StoryFx { places: world.places, own_hits: world.own_hits, accents: story::accents(&song.notes), heard: f64::MIN, hits: crate::gfx::NO_HITS, next_hit: 0, ping: 0.0, since_drop: 99.0, since_place: 0.0, dt: 0.0, board, actors: None, trouble: None };
+        if let Some(src) = &world.script {
+            let engine = engine(&fx.board);
+            match engine.compile(src) {
+                Ok(ast) => fx.actors = Some(Actors { engine, ast, state: Dynamic::from_map(Map::new()) }),
+                Err(e) => fx.trouble = Some(format!("actors.rhai: {e}")),
+            }
+        }
+        fx.call("start", &mut Scope::new());
+        fx
     }
 
     /// Forgets everything in the air (the song starts over).
     pub fn clear(&mut self) {
         self.hits = crate::gfx::NO_HITS;
-        self.bits.clear();
-        self.spikes.clear();
+        self.board.borrow_mut().bits.clear();
         self.ping = 0.0;
         self.heard = f64::MIN;
         self.since_drop = 99.0;
         self.since_place = 0.0;
+        if let Some(a) = self.actors.as_mut() {
+            a.state = Dynamic::from_map(Map::new());
+        }
+        self.call("start", &mut Scope::new());
     }
 
-    fn rand(&mut self) -> f32 {
-        self.seed ^= self.seed << 13;
-        self.seed ^= self.seed >> 17;
-        self.seed ^= self.seed << 5;
-        (self.seed >> 8) as f32 / 16_777_216.0
+    /// Runs one of the script's functions, when it has it.
+    fn call(&mut self, name: &str, scope: &mut Scope) {
+        let Some(a) = self.actors.as_mut() else { return };
+        if !a.ast.iter_functions().any(|f| f.name == name && f.params.is_empty()) {
+            return;
+        }
+        let opts = CallFnOptions::new().eval_ast(false).bind_this_ptr(&mut a.state);
+        if let Err(e) = a.engine.call_fn_with_options::<Dynamic>(opts, scope, &a.ast, name, ()) {
+            self.trouble = Some(format!("actors.rhai: {e}"));
+            self.actors = None;
+            self.board.borrow_mut().shapes.clear();
+        }
+    }
+
+    fn scope(&self, now: &Now, sec: &Section) -> Scope<'static> {
+        let mut s = Scope::new();
+        for (name, v) in [("w", now.w), ("h", now.hit_y), ("time", now.time), ("dt", self.dt), ("beat", now.beat), ("wipe", now.wipe), ("k", now.k), ("ping", self.ping), ("power", sec.energy), ("since_place", self.since_place), ("since_drop", self.since_drop), ("PI", std::f32::consts::PI)] {
+            s.push_constant(name, v as f64);
+        }
+        for (name, c) in ["c0", "c1", "c2", "c3"].into_iter().zip(sec.colors) {
+            s.push_constant(name, Ink(hex(c)));
+        }
+        s.push_constant("white", Ink(WHITE));
+        s.push_constant("place", self.places.get(sec.palette).map_or(String::new(), |p| p.id.clone()));
+        s
+    }
+
+    fn act(&mut self, name: &str, cv: &mut Canvas, now: &Now, sec: &Section) {
+        let mut scope = self.scope(now, sec);
+        self.call(name, &mut scope);
+        for shape in self.board.borrow_mut().shapes.drain(..) {
+            match shape {
+                Shape::Sprite(uv, x, y, size, turn, c) => cv.song_sprite(uv, x, y, size, turn, c),
+                Shape::Decor(a, f, x, y, size, turn, c) => cv.sprite(a, f, x, y, size, turn, c, true),
+                Shape::Spark(x, y, r, len, turn, a, b) => cv.spark(x, y, r, len, turn, a, b),
+                Shape::Line(a, b, w, c, d) => cv.line(a, b, w, c, d),
+                Shape::Ring(x, y, r, w, c) => cv.ring(x, y, r, w, c, true),
+                Shape::Halo(r, round, soft, c) => cv.halo(r, round, soft, c),
+                Shape::Block(r, round, a, b) => cv.grad(r, round, a, b),
+                Shape::Text(s, x, y, size, c) => drop(cv.text(&s, x, y, TextStyle::new(size, Font::Display, c).center())),
+            }
+        }
     }
 
     /// The accents that fell since the last call. Jumps through the song set nothing off.
@@ -104,64 +295,27 @@ impl StoryFx {
         self.accents[first..].iter().take_while(|a| a.0 <= now).map(|a| a.1).collect()
     }
 
-    fn throw(&mut self, kind: Kind, x: f32, y: f32, n: usize, power: f32, col: C) {
-        for _ in 0..n {
-            let (a, b, c, d) = (self.rand(), self.rand(), self.rand(), self.rand());
-            let bit = match kind {
-                Kind::Bubble => Bit { kind, x: x + (a - 0.5) * 16.0, y, vx: (a - 0.5) * 90.0 * power, vy: -(70.0 + 260.0 * b) * power, age: 0.0, life: 0.8 + 1.6 * c, size: 3.0 + 9.0 * d * d, turn: a * 6.28, spin: 0.0, col },
-                Kind::Flame => Bit { kind, x: x + (a - 0.5) * 14.0, y, vx: (a - 0.5) * 120.0 * power, vy: -(150.0 + 330.0 * b) * power, age: 0.0, life: 0.4 + 0.8 * c, size: 3.0 + 5.0 * d, turn: a * 6.28, spin: 0.0, col },
-                Kind::Flake => Bit { kind, x, y, vx: (a - 0.5) * 180.0 * power, vy: -(40.0 + 150.0 * b) * power, age: 0.0, life: 0.7 + 0.9 * c, size: 14.0 + 22.0 * d, turn: a * 6.28, spin: (b - 0.5) * 3.0, col },
-                Kind::Shard => {
-                    let ang = -1.57 + (a - 0.5) * 2.9;
-                    let v = (180.0 + 520.0 * b) * power;
-                    Bit { kind, x, y, vx: ang.cos() * v, vy: ang.sin() * v, age: 0.0, life: 0.45 + 0.6 * c, size: 4.0 + 9.0 * d * d, turn: a * 6.28, spin: (c - 0.5) * 22.0, col }
-                }
-            };
-            self.bits.push(bit);
-        }
-        if self.bits.len() > 700 {
-            let cut = self.bits.len() - 700;
-            self.bits.drain(0..cut);
-        }
-    }
-
-    /// A note sounded: `x` is its key's centre, `kw` the key's width, `k` the effects level.
-    pub fn note(&mut self, x: f32, kw: f32, w: f32, hit_y: f32, pitch: u8, hand: Hand, strength: f32, scene: u32, k: f32) {
-        self.hits[self.next_hit] = [x / w, 0.0, 0.35 + 0.65 * strength, pitch as f32 / 127.0];
+    /// A note sounded: `x` is its key's centre, `kw` the key's width.
+    pub fn note(&mut self, x: f32, kw: f32, pitch: u8, hand: Hand, strength: f32, now: &Now, sec: &Section) {
+        self.hits[self.next_hit] = [x / now.w, 0.0, 0.35 + 0.65 * strength, pitch as f32 / 127.0];
         self.next_hit = (self.next_hit + 1) % self.hits.len();
-        self.floor = hit_y;
-        let end = &mut self.ends[(hand == Hand::Right) as usize];
-        *end = (if end.2 < 0.02 { x } else { end.0 }, x, 1.0);
-        self.pluck = 1.0;
-        let pal = PALETTES[scene as usize].map(hex);
-        match self.tale {
-            Tale::Drown if scene == story::FIRE => {
-                self.throw(Kind::Flame, x, hit_y - 4.0, (7.0 * k) as usize, 0.7 + 0.6 * strength, pal[1]);
-                self.throw(Kind::Bubble, x, hit_y - 4.0, (2.0 * k) as usize, 0.8, pal[3]);
-            }
-            Tale::Drown => self.throw(Kind::Bubble, x, hit_y - 4.0, (6.0 * k).ceil() as usize, 0.7 + 0.6 * strength, mix(pal[0], WHITE, 0.4)),
-            Tale::Frost => {
-                let lean = (self.rand() - 0.5) * 0.5;
-                self.spikes.push(Spike { x, kw, tall: 34.0 + 60.0 * strength, age: 0.0, lean, broke: false });
-                self.throw(Kind::Flake, x, hit_y - 6.0, (1.0 + k) as usize, 0.8, mix(pal[0], WHITE, 0.5));
-            }
+        let mut scope = self.scope(now, sec);
+        for (name, v) in [("x", x), ("key", kw), ("strength", strength)] {
+            scope.push_constant(name, v as f64);
         }
+        scope.push_constant("pitch", pitch as i64);
+        scope.push_constant("right", hand == Hand::Right);
+        self.call("note", &mut scope);
+        self.board.borrow_mut().shapes.clear();
     }
 
     /// The song breaks open.
-    pub fn drop(&mut self, w: f32, hit_y: f32, scene: u32, k: f32) {
+    pub fn drop(&mut self, now: &Now, sec: &Section) {
         self.since_drop = 0.0;
         self.ping = 1.0;
-        let pal = PALETTES[scene as usize].map(hex);
-        for i in 0..14 {
-            let x = w * (i as f32 + 0.5) / 14.0;
-            let (kind, n) = match self.tale {
-                Tale::Drown if scene == story::FIRE => (Kind::Flame, 12.0),
-                Tale::Drown => (Kind::Bubble, 10.0),
-                Tale::Frost => (Kind::Shard, 11.0),
-            };
-            self.throw(kind, x, hit_y - 6.0, (n * k) as usize, 1.7, mix(pal[(i % 2) as usize], WHITE, 0.35));
-        }
+        let mut scope = self.scope(now, sec);
+        self.call("drop", &mut scope);
+        self.board.borrow_mut().shapes.clear();
     }
 
     pub fn place_changed(&mut self) {
@@ -169,253 +323,69 @@ impl StoryFx {
     }
 
     pub fn update(&mut self, dt: f32, wind: f32) {
+        self.dt = dt;
         for h in self.hits.iter_mut() {
             h[1] += dt;
         }
         self.ping *= (-dt * 4.0).exp();
-        self.pluck *= (-dt * 3.5).exp();
         self.since_drop += dt;
         self.since_place += dt;
-        for e in self.ends.iter_mut() {
-            e.0 += (e.1 - e.0) * (1.0 - (-dt * 16.0).exp());
-            e.2 *= (-dt * 0.55).exp();
-        }
-        let mut broken: Vec<(f32, f32, f32)> = Vec::new();
-        for s in self.spikes.iter_mut() {
-            s.age += dt;
-            if s.age > SPIKE_LIFE * 0.75 && !s.broke {
-                s.broke = true;
-                broken.push((s.x, s.tall, s.kw));
-            }
-        }
-        self.spikes.retain(|s| s.age < SPIKE_LIFE);
-        for b in self.bits.iter_mut() {
+        let board = &mut *self.board.borrow_mut();
+        for b in board.bits.iter_mut() {
+            let p = &board.kinds[b.kind].1;
             b.age += dt;
             b.turn += b.spin * dt;
-            match b.kind {
-                Kind::Bubble => {
-                    b.vx = b.vx * (-dt * 1.5).exp() + (b.age * 5.0 + b.turn).sin() * 90.0 * dt;
-                    b.vy -= 60.0 * dt;
-                }
-                Kind::Flame => {
-                    b.vx += (b.age * 9.0 + b.turn).sin() * 300.0 * dt;
-                    b.vy *= (-dt * 0.9).exp();
-                }
-                Kind::Flake => {
-                    b.vx += (wind * 420.0 - b.vx * 1.2) * dt;
-                    b.vy += (60.0 - b.vy) * 1.4 * dt;
-                }
-                Kind::Shard => b.vy += 900.0 * dt,
-            }
+            b.vx += (wind * p.wind - b.vx) * (1.0 - (-dt * p.drag[0]).exp()) + (b.age * p.wobble[1] + b.turn).sin() * p.wobble[0] * dt;
+            b.vy += (p.fall - b.vy) * (1.0 - (-dt * p.drag[1]).exp()) + p.gravity * dt;
             b.x += b.vx * dt;
             b.y += b.vy * dt;
         }
-        self.bits.retain(|b| b.age < b.life);
-        self.shatter_spikes(broken);
+        board.bits.retain(|b| b.age < b.life);
     }
 
-    fn shatter_spikes(&mut self, broken: Vec<(f32, f32, f32)>) {
-        for (x, tall, _) in broken {
-            let y = self.floor - tall * 0.5;
-            self.throw(Kind::Shard, x, y, 4, 0.45, hex(0xd8f2ff));
-        }
+    /// Creatures and weather behind the highway.
+    pub fn draw_back(&mut self, cv: &mut Canvas, now: &Now, sec: &Section) {
+        self.act("back", cv, now, sec);
     }
 
-    /// Creatures and weather behind the highway. `beat` is 0..1 through the beat.
-    pub fn draw_back(&self, cv: &mut Canvas, sec: &Section, hit_y: f32, time: f32, beat: f32, wipe: f32, k: f32) {
-        let w = cv.w;
-        let pal = PALETTES[sec.palette].map(hex);
-        let scene = sec.scene;
-        match self.tale {
-            Tale::Drown => {
-                // Jellyfish climb the sides, squeezing once a beat.
-                let shoal = if scene == story::ABYSS { 9 } else if scene == story::SINK { 4 } else { 0 };
-                for i in 0..shoal {
-                    let f = i as f32;
-                    let rise = (time * (0.018 + 0.014 * h1(f + 0.3)) + h1(f + 5.1)).fract();
-                    let near = h1(f + 2.2);
-                    let side = if i % 2 == 0 { 0.03 + 0.21 * h1(f + 8.0) } else { 0.97 - 0.21 * h1(f + 8.0) };
-                    let size = hit_y * (0.16 + 0.26 * near);
-                    let (x, y) = (w * side + (time * 0.4 + f).sin() * 22.0, hit_y * (1.2 - 1.45 * rise));
-                    let frame = ((beat + h1(f + 1.0) * 0.4) * 16.0) as usize;
-                    let c = alpha(mix(pal[i % 2], pal[3], 0.25 * h1(f + 3.0)), (0.75 + 0.35 * near + 0.6 * self.ping) * k * wipe);
-                    cv.spark(x, y, size * 0.52, 1.0, 0.0, alpha(pal[i % 2], 0.24 * k * wipe), alpha(pal[i % 2], 0.0));
-                    cv.sprite(Art::Jelly, frame, x, y, size, 0.12 * (time * 0.5 + f * 2.0).sin(), c, true);
-                }
-                // Two koi, one red and one white, forever circling each other.
-                let pair = match scene {
-                    s if s == story::SHORE => Some((0.80, 0.25, 0.10, 0.70)),
-                    s if s == story::SINK => Some((0.48, 0.42, 0.30, 0.45)),
-                    s if s == story::MAEL => Some((0.48, 0.30, 0.34, 1.9)),
-                    _ => None,
-                };
-                if let Some((cy, rx, ry, speed)) = pair {
-                    for i in 0..2 {
-                        let a = time * speed + i as f32 * std::f32::consts::PI;
-                        let (x, y) = (w * 0.5 + a.cos() * rx * w, hit_y * (cy + ry * a.sin()));
-                        let turn = (a.cos() * ry * hit_y).atan2(-a.sin() * rx * w);
-                        let size = hit_y * (0.20 + 0.05 * a.sin());
-                        let c = if i == 0 { hex(0xff4a3a) } else { hex(0xf4f6ff) };
-                        let frame = ((time * (0.9 + speed * 0.5)).fract() * 16.0) as usize;
-                        for (lag, fade) in [(0.10, 0.18), (0.05, 0.32), (0.0, 0.9)] {
-                            let b = a - lag * (1.0 + 0.2 / speed);
-                            let (gx, gy) = if lag == 0.0 { (x, y) } else { (w * 0.5 + b.cos() * rx * w, hit_y * (cy + ry * b.sin())) };
-                            cv.sprite(Art::Koi, frame, gx, gy, size, turn, alpha(c, fade * k * wipe), true);
-                        }
-                    }
-                }
-                if scene == story::FIRE {
-                    // Paper lanterns drifting out on the tide.
-                    for i in 0..14 {
-                        let f = i as f32;
-                        let z = (h1(f + 0.7) + time * 0.012).fract();
-                        let x = w * (h1(f + 4.0) + 0.02 * (time * 0.3 + f).sin());
-                        let y = hit_y * (0.99 - 0.30 * z) + (time * 1.3 + f * 2.0).sin() * 3.0;
-                        let s = 26.0 * (1.15 - 0.85 * z);
-                        let flick = 0.8 + 0.2 * (time * 9.0 + f * 5.0).sin() + 0.5 * self.ping;
-                        let c = mix(pal[0], pal[1], h1(f + 9.0));
-                        cv.halo(Rect::new(x - s * 0.5, y - s * 1.3, s, s * 1.3), 3.0, s * 1.6, alpha(c, 0.30 * flick * k * wipe));
-                        cv.grad(Rect::new(x - s * 0.5, y - s * 1.3, s, s * 1.3), 3.0, alpha(c, 0.55 * wipe), alpha(glow(pal[3], 1.3 * flick), 0.85 * wipe));
-                        cv.line((x, y), (x, y + s * 1.8), s * 0.45, alpha(c, 0.35 * flick * wipe), alpha(c, 0.0));
-                    }
-                }
-                // Bubbles always finding their way up.
-                if scene != story::FIRE && scene != story::SHORE {
-                    for i in 0..26 {
-                        let f = i as f32;
-                        let up = (time * (0.05 + 0.10 * h1(f + 0.9)) + h1(f + 6.0)).fract();
-                        let x = w * h1(f + 11.0) + (time * 1.4 + f * 3.0 + up * 9.0).sin() * 12.0;
-                        self.bubble(cv, x, hit_y * (1.02 - 1.05 * up), 2.5 + 9.0 * h1(f + 13.0).powi(2), alpha(pal[3], 0.55 * (1.0 - up) * k * wipe));
-                    }
-                }
-                self.heart(cv, w * 0.5, hit_y * 0.46, hit_y * 0.36, k);
-            }
-            Tale::Frost => {
-                // A great crystal grows through each new place, then hangs there turning.
-                let g = (self.since_place / 5.0).min(1.0);
-                let calm = 0.13 + 0.10 * self.ping;
-                cv.sprite(Art::Snow, (g * 15.0) as usize, w * 0.5, hit_y * 0.44, hit_y * 1.15, time * 0.03, alpha(pal[0], (calm + 0.35 * (1.0 - g)) * k * wipe), true);
-                // Crystals falling at every distance; the harder the wind, the flatter they fly.
-                let wind = sec.energy * sec.energy * if scene == story::BLIZZARD { 1.0 } else { 0.25 };
-                let n = 26 + (34.0 * wind) as usize;
-                for i in 0..n {
-                    let f = i as f32;
-                    let near = h1(f + 0.4);
-                    let fall = (time * (0.035 + 0.06 * near + 0.18 * wind) + h1(f + 3.0)).fract();
-                    let across = (h1(f + 7.0) + time * wind * (0.15 + 0.35 * near) + 0.02 * (time * 0.7 + f).sin()).fract();
-                    let size = hit_y * (0.018 + 0.055 * near * near);
-                    let turn = time * (0.3 + h1(f + 5.0)) * if i % 2 == 0 { 1.0 } else { -1.0 };
-                    cv.sprite(Art::Snow, 9 + i % 7, w * (across * 1.1 - 0.05), hit_y * (fall * 1.1 - 0.05), size * 2.0, turn, alpha(mix(pal[0], WHITE, near), (0.25 + 0.45 * near) * k * wipe), true);
-                }
-                // The break: glass bursting outward, one pane after another.
-                for (i, (px, py, big, late)) in [(0.5, 0.42, 1.9, 0.0), (0.2, 0.55, 1.0, 0.10), (0.8, 0.50, 1.1, 0.16), (0.5, 0.75, 1.3, 0.24)].into_iter().enumerate() {
-                    let u = (self.since_drop - late) / 1.5;
-                    if (0.0..1.0).contains(&u) {
-                        cv.sprite(Art::Shatter, (u * 16.0) as usize, w * px, hit_y * py, hit_y * big, i as f32 * 1.3, alpha(mix(pal[i % 2], WHITE, 0.5), 0.95 * k), true);
-                    }
-                }
-            }
-        }
+    /// Between the floor and the notes.
+    pub fn draw_floor(&mut self, cv: &mut Canvas, now: &Now, sec: &Section) {
+        self.act("floor", cv, now, sec);
     }
 
-    /// The thread's heart: drawn in one stroke when the song breaks open, then let go.
-    fn heart(&self, cv: &mut Canvas, cx: f32, cy: f32, r: f32, k: f32) {
-        let t = self.since_drop;
-        if t > 2.6 {
-            return;
-        }
-        let drawn = (t / 0.7).min(1.0);
-        let fade = (1.0 - (t - 1.5).max(0.0) / 1.1).powi(2);
-        let beat = 1.0 + 0.07 * (-((t * 2.2).fract()) * 6.0).exp();
-        let at = |u: f32| {
-            let a = std::f32::consts::PI + (u - 0.5) * std::f32::consts::TAU;
-            let (x, y) = (16.0 * a.sin().powi(3), 13.0 * a.cos() - 5.0 * (2.0 * a).cos() - 2.0 * (3.0 * a).cos() - (4.0 * a).cos());
-            let loose = (t - 1.4).max(0.0) * 26.0 * (u * 37.0 + t * 5.0).sin();
-            (cx + x / 16.0 * r * beat + loose, cy - y / 16.0 * r * beat + loose * 0.6)
-        };
-        let n = 90;
-        for i in 0..(n as f32 * drawn) as usize {
-            let (a, b) = (at((i as f32 - 0.6) / n as f32), at((i as f32 + 1.6) / n as f32));
-            cv.line(a, b, 20.0, alpha(hex(THREAD), 0.55 * fade * k), alpha(hex(THREAD), 0.0));
-            cv.line(a, b, 5.0, alpha(glow(hex(0xff7080), 2.4), fade), alpha(hex(THREAD), 0.0));
-        }
-        if drawn < 1.0 {
-            let p = at(drawn);
-            cv.spark(p.0, p.1, 34.0, 1.0, 0.0, alpha(glow(WHITE, 2.4), 0.9), alpha(hex(THREAD), 0.0));
-        }
-    }
-
-    fn bubble(&self, cv: &mut Canvas, x: f32, y: f32, r: f32, c: C) {
-        cv.ring(x, y, r, (r * 0.16).max(1.0), c, true);
-        cv.spark(x - r * 0.35, y - r * 0.38, r * 0.42, 1.0, 0.0, alpha(glow(WHITE, 1.6), c[3]), alpha(c, 0.0));
-    }
-
-    /// Between the floor and the notes: the thread tying the hands together, or ice on the keys.
-    pub fn draw_floor(&self, cv: &mut Canvas, hit_y: f32, time: f32, k: f32, burning: bool) {
-        match self.tale {
-            Tale::Drown => {
-                let ((x0, _, a0), (x1, _, a1)) = (self.ends[0], self.ends[1]);
-                let warm = a0.min(a1).min(1.0);
-                if warm < 0.03 {
-                    return;
-                }
-                let span = (x1 - x0).abs();
-                let col = if burning { hex(0xff7a20) } else { hex(THREAD) };
-                let at = |u: f32| {
-                    let bow = 4.0 * u * (1.0 - u);
-                    let hum = (u * std::f32::consts::PI * 5.0).sin() * (time * 38.0).sin() * 9.0 * self.pluck;
-                    let sway = (u * 7.0 - time * 1.8).sin() * 9.0 * bow;
-                    (x0 + (x1 - x0) * u, hit_y - 5.0 - bow * (22.0 + span * 0.16) + (hum + sway) * bow.sqrt())
-                };
-                let n = 44;
-                for i in 0..n {
-                    let (a, b) = (at((i as f32 - 0.6) / n as f32), at((i as f32 + 1.6) / n as f32));
-                    cv.line(a, b, 9.0, alpha(col, (0.22 + 0.3 * self.pluck) * warm * k), alpha(col, 0.0));
-                    cv.line(a, b, 2.4, alpha(glow(mix(col, WHITE, 0.25), 1.8), 0.9 * warm), alpha(col, 0.0));
-                }
-                for (x, a) in [(x0, a0), (x1, a1)] {
-                    // Tied in a loop round each key.
-                    cv.ring(x, hit_y - 6.0, 9.0, 2.0, alpha(glow(col, 1.8), 0.9 * a.min(1.0)), true);
-                }
-            }
-            Tale::Frost => {
-                for s in &self.spikes {
-                    let grow = 1.0 - (1.0 - (s.age / 0.14).min(1.0)).powi(3);
-                    let fade = if s.broke { (1.0 - (s.age / SPIKE_LIFE - 0.75) / 0.25).max(0.0) } else { 1.0 } * k.min(1.0);
-                    for i in 0..5 {
-                        let f = i as f32 - 2.0;
-                        let tall = s.tall * grow * (1.0 - 0.17 * f.abs());
-                        let (bx, lean) = (s.x + f * s.kw * 0.28, f * 0.30 + s.lean);
-                        let tip = (bx + tall * lean, hit_y - tall);
-                        let half = s.kw * 0.17;
-                        for (dx, a) in [(-half, 0.85), (half, 0.45)] {
-                            cv.line((bx + dx, hit_y), tip, 1.8, alpha(glow(hex(0xc8ecff), 1.5), a * fade), alpha(hex(0x80c8ff), 0.0));
-                        }
-                        cv.line((bx, hit_y), tip, half * 1.7, alpha(hex(0x8fd8ff), 0.26 * fade), alpha(hex(0x8fd8ff), 0.0));
-                        cv.spark(tip.0, tip.1, 5.0, 1.0, 0.0, alpha(glow(WHITE, 2.2), 0.7 * fade), alpha(WHITE, 0.0));
-                    }
-                }
-            }
-        }
-    }
-
-    /// Whatever is in the air in front of the notes. Nothing is drawn over the piano.
-    pub fn draw_air(&self, cv: &mut Canvas, hit_y: f32, k: f32) {
-        for b in &self.bits {
-            if b.y > hit_y - 2.0 {
+    /// Whatever is in the air in front of the notes. No particle is drawn over the piano.
+    pub fn draw_air(&mut self, cv: &mut Canvas, now: &Now, sec: &Section) {
+        self.act("front", cv, now, sec);
+        let board = self.board.borrow();
+        for b in &board.bits {
+            if b.y > now.hit_y - 2.0 {
                 continue;
             }
+            let p = &board.kinds[b.kind].1;
             let u = b.age / b.life;
-            let fade = (1.0 - u * u) * k.min(1.0);
-            match b.kind {
-                Kind::Bubble => self.bubble(cv, b.x, b.y, b.size * (0.7 + 0.5 * u), alpha(b.col, 0.75 * fade)),
-                Kind::Flame => cv.spark(b.x, b.y, b.size * (1.6 - u), 1.8, b.vy.atan2(b.vx), alpha(glow(mix(hex(0xfff0b0), hex(0xff4010), u), 2.0), fade), alpha(hex(0xff3010), 0.0)),
-                Kind::Flake => cv.sprite(Art::Snow, (4.0 + 11.0 * (u * 3.0).min(1.0)) as usize, b.x, b.y, b.size * 1.6, b.turn, alpha(b.col, 0.8 * fade), true),
-                Kind::Shard => {
-                    // A sliver turning in the light: bright when it faces us.
+            let fade = (1.0 - u * u) * now.k.min(1.0) * p.opacity;
+            let size = b.size * (p.grow[0] + (p.grow[1] - p.grow[0]) * u);
+            match p.look {
+                Look::Bubble => {
+                    let c = alpha(b.col, fade);
+                    cv.ring(b.x, b.y, size, (size * 0.16).max(1.0), c, true);
+                    cv.spark(b.x - size * 0.35, b.y - size * 0.38, size * 0.42, 1.0, 0.0, alpha(glow(WHITE, 1.6), c[3]), alpha(c, 0.0));
+                }
+                Look::Spark => {
+                    let (c, edge) = p.ramp_colors.map_or((b.col, b.col), |[from, to]| (mix(hex(from), hex(to), u), hex(to)));
+                    cv.spark(b.x, b.y, size, 1.8, b.vy.atan2(b.vx), alpha(glow(c, 2.0), fade), alpha(edge, 0.0));
+                }
+                Look::Sprite => {
+                    let frame = p.frames[0] + (p.frames[1] - p.frames[0]) * (u / p.quick.max(0.01)).min(1.0);
+                    if let Some(uv) = board.sheet.uv(&p.art, frame as i64) {
+                        cv.song_sprite(uv, b.x, b.y, size, b.turn, alpha(b.col, fade));
+                    }
+                }
+                Look::Sliver => {
+                    // Turning in the light: bright when it faces us.
                     let face = (b.turn * 1.7).cos().abs();
-                    let (dx, dy) = (b.turn.cos() * b.size * 1.6, b.turn.sin() * b.size * 1.6);
-                    cv.line((b.x - dx, b.y - dy), (b.x + dx, b.y + dy), b.size * (0.25 + 0.6 * face), alpha(glow(b.col, 1.0 + 1.2 * face), (0.35 + 0.65 * face) * fade), alpha(b.col, 0.0));
+                    let (dx, dy) = (b.turn.cos() * size * 1.6, b.turn.sin() * size * 1.6);
+                    cv.line((b.x - dx, b.y - dy), (b.x + dx, b.y + dy), size * (0.25 + 0.6 * face), alpha(glow(b.col, 1.0 + 1.2 * face), (0.35 + 0.65 * face) * fade), alpha(b.col, 0.0));
                 }
             }
         }
@@ -424,18 +394,92 @@ impl StoryFx {
     /// The name of the place, brushed down both sides as the song arrives there.
     pub fn draw_name(&self, cv: &mut Canvas, sec: &Section, hit_y: f32) {
         let t = self.since_place;
-        if t > 3.4 || sec.drop {
-            return;
-        }
-        let pal = PALETTES[sec.palette].map(hex);
+        let Some(place) = self.places.get(sec.palette).filter(|_| t <= 3.4 && !sec.drop) else { return };
         let size = hit_y * 0.15;
-        for (n, ch) in story::word(sec.scene, sec.drop).chars().enumerate() {
+        for (n, ch) in place.name.chars().enumerate() {
             let own = t - 0.16 * n as f32;
             let a = (own / 0.35).clamp(0.0, 1.0) * ((3.4 - t) / 0.9).clamp(0.0, 1.0) * 0.6;
             let y = hit_y * 0.36 + size * 1.08 * n as f32 + (1.0 - (own / 0.5).clamp(0.0, 1.0)).powi(2) * 26.0;
             for x in [cv.w * 0.07, cv.w * 0.93] {
-                cv.text(&ch.to_string(), x, y, TextStyle::new(size, Font::Display, alpha(WHITE, a)).grad(alpha(pal[0], a)).center());
+                cv.text(&ch.to_string(), x, y, TextStyle::new(size, Font::Display, alpha(WHITE, a)).grad(alpha(hex(sec.colors[0]), a)).center());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song() -> Song {
+        Song { title: "x".into(), notes: Vec::new(), duration: 100.0, bars: vec![0.0] }
+    }
+
+    fn board(sheet: Sheet, kinds: Vec<(String, Particle)>) -> Rc<RefCell<Board>> {
+        Rc::new(RefCell::new(Board { sheet, kinds, shapes: Vec::new(), bits: Vec::new(), seed: 1 }))
+    }
+
+    /// Runs `body` as a script's only function; the error, if any, as text.
+    fn run(body: &str) -> Result<(), String> {
+        let (_, w) = crate::story::tests::repository_worlds().remove(0);
+        let e = engine(&board(w.sheet, w.particles));
+        let ast = e.compile(format!("fn act() {{ {body} }}")).map_err(|e| e.to_string())?;
+        e.call_fn::<Dynamic>(&mut Scope::new(), &ast, "act", ()).map(drop).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn repository_scripts_draw_in_every_place() {
+        for (name, world) in crate::story::tests::repository_worlds() {
+            let plan = world.plan(&Song { duration: 1000.0, bars: (0..500).map(|i| i as f64 * 2.0).collect(), ..song() });
+            let mut fx = StoryFx::new(world, &song());
+            assert!(fx.actors.is_some(), "{name}: {:?}", fx.trouble);
+            // Call by call, without a canvas (that needs Windows' fonts).
+            for sec in &plan {
+                let now = Now { w: 1440.0, hit_y: 680.0, time: 12.3, beat: 0.4, wipe: 1.0, k: 1.0 };
+                fx.place_changed();
+                fx.drop(&now, sec);
+                for i in 0..90 {
+                    if i % 5 == 0 {
+                        fx.note(300.0 + i as f32 * 5.0, 27.0, 60, if i % 2 == 0 { Hand::Left } else { Hand::Right }, 0.7, &now, sec);
+                    }
+                    fx.update(1.0 / 60.0, sec.energy);
+                    let mut drawn = 0;
+                    for f in ["back", "floor", "front"] {
+                        let mut scope = fx.scope(&now, sec);
+                        fx.call(f, &mut scope);
+                        drawn += fx.board.borrow_mut().shapes.drain(..).count();
+                    }
+                    assert!(fx.trouble.is_none(), "{name} in {}: {:?}", fx.places[sec.palette].id, fx.trouble);
+                    assert!(drawn > 5, "{name} draws nothing in {}", fx.places[sec.palette].id);
+                    assert!(!fx.board.borrow().bits.is_empty());
+                }
+            }
+            fx.clear();
+            assert!(fx.trouble.is_none() && fx.board.borrow().bits.is_empty());
+        }
+    }
+
+    #[test]
+    fn scripts_cannot_reach_out_or_run_away() {
+        run("let x = 1 + 2.0; spark(1, 2, 3, 1, 0, hex(\"#ffffff\"), hex(\"ff0000\"));").unwrap();
+        for bad in ["import \"x\" as x;", "eval(\"1\");", "sleep(5);", "timestamp();", "open_file(\"x\");", "loop { }", "let a = []; loop { a.push(1); }", "let s = \"x\"; loop { s += s; }", "for i in 0..9000 { ring(1, 1, 1, 1, hex(\"#ffffff\")); }", "sprite(\"nothing\", 0, 1, 1, 1, 0, hex(\"#ffffff\"));", "emit(\"nothing\", 0, 0, 1, 1, hex(\"#ffffff\"));"] {
+            assert!(run(bad).is_err(), "{bad}");
+        }
+        assert!(run("fn a() { a() } a()").is_err());
+        // Nonsense numbers draw nothing worse than nothing.
+        run("ring(0.0 / 0.0, 1.0e300, -5, 1, hex(\"#ffffff\")); emit(\"bubble\", 0, 0, 1.0e30, 1, hex(\"#ffffff\"));").or_else(|e| if e.contains("particle") { Ok(()) } else { Err(e) }).unwrap();
+    }
+
+    #[test]
+    fn a_failing_script_is_dropped_and_told_once() {
+        let (_, mut world) = crate::story::tests::repository_worlds().remove(0);
+        let plan = world.plan(&song());
+        world.script = Some("fn note() { nothing_like_this(); }".into());
+        let mut fx = StoryFx::new(world, &song());
+        let now = Now { w: 1440.0, hit_y: 680.0, time: 0.0, beat: 0.0, wipe: 1.0, k: 1.0 };
+        fx.note(1.0, 1.0, 60, Hand::Left, 0.5, &now, &plan[0]);
+        assert!(fx.trouble.take().unwrap().contains("nothing_like_this"));
+        fx.note(1.0, 1.0, 60, Hand::Left, 0.5, &now, &plan[0]);
+        assert!(fx.trouble.is_none() && fx.hits[1][1] == 0.0);
     }
 }
