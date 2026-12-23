@@ -4,8 +4,7 @@ An `.ob` file can carry a **world**: the places a song goes, when it goes to eac
 backdrops, artwork and moving things. Offbeat shows it whenever the song is played, on any
 computer, with nothing else to install. A song without one gets the usual song worlds.
 
-The repository's two are in `worlds/drowning-love` and `worlds/frostbound`. Start from the
-one closest to what you want.
+The repository's own are in `worlds/`. Start from the one closest to what you want.
 
 ## Making one
 
@@ -58,7 +57,10 @@ in `song.json`. Offbeat 0.6 and older ignore it and just play the song.
 ```
 
 - `length`: the song's length in seconds, as the times were written. In a version of the song
-  with another length, the times stretch to fit and land on bar lines.
+  with another length, the times stretch to fit and land on bar lines. If two arrangements
+  differ more than that, put the second one's `length` and `sections` in
+  `timings/<song title>.json` beside `world.json`, and pack with
+  `python worlds/pack.py offbeat.exe worlds/my-song "My Song.ob" "Out.ob"`.
 - `own_hits`: this world's particles replace the game's sparks when a note is hit.
 - `places`: `scene` is a backdrop. 0 to 9 are the game's own; 10 to 255 are drawn by your
   `scene.wgsl`. `colors` are main, second, dark background, highlight. `name` is brushed down

@@ -1,0 +1,13 @@
+{
+  "length": 101.49,
+  "sections": [
+    { "at": 0, "place": "dusk", "power": 0.25 },
+    { "at": 15.09, "place": "braid", "power": 0.5 },
+    { "at": 27.43, "place": "comet", "power": 0.85, "drop": true },
+    { "at": 38.4, "place": "city", "power": 0.5 },
+    { "at": 58.97, "place": "braid", "power": 0.8 },
+    { "at": 65.83, "place": "starfall", "power": 1, "drop": true },
+    { "at": 85.03, "place": "dusk", "power": 0.3 },
+    { "at": 90.51, "place": "comet", "power": 0.95, "drop": true }
+  ]
+}

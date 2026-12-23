@@ -1,0 +1,10 @@
+{
+  "length": 37.7,
+  "sections": [
+    { "at": 0, "place": "cage", "power": 0.3 },
+    { "at": 8.28, "place": "kagune", "power": 0.9, "drop": true },
+    { "at": 17.6, "place": "panels", "power": 0.95 },
+    { "at": 26.86, "place": "lilies", "power": 0.5 },
+    { "at": 31.5, "place": "eye", "power": 1, "drop": true }
+  ]
+}
