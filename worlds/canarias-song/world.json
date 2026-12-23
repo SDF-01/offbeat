@@ -1,0 +1,36 @@
+{
+  "format": "offbeat-world",
+  "version": 1,
+  "length": 303.36,
+  "own_hits": true,
+  "places": {
+    "sea": { "scene": 10, "colors": ["#5ab8f8", "#2f86d8", "#0c3478", "#ffffff"], "name": "蒼海", "stamp": "蒼海" },
+    "voice": { "scene": 11, "colors": ["#ffc94a", "#3f9ae0", "#0c2c60", "#fffbe8"], "name": "歌声", "stamp": "歌声" },
+    "gate": { "scene": 12, "colors": ["#4fffc8", "#2f78ff", "#04102c", "#f0fffa"], "name": "門", "stamp": "界門", "spin": 0.004 },
+    "unknown": { "scene": 13, "colors": ["#ff5aa8", "#4aa8f0", "#0e3a80", "#ffffff"], "name": "襲来", "stamp": "襲来" },
+    "light": { "scene": 14, "colors": ["#ff7a5a", "#e02a3a", "#2a0612", "#fffaf0"], "name": "希望", "stamp": "希望" }
+  },
+  "sections": [
+    { "at": 0, "place": "sea", "power": 0.2 },
+    { "at": 16.32, "place": "voice", "power": 0.45 },
+    { "at": 18.09, "place": "sea", "power": 0.25 },
+    { "at": 33.52, "place": "voice", "power": 0.45 },
+    { "at": 60.95, "place": "gate", "power": 0.55 },
+    { "at": 98.66, "place": "unknown", "power": 0.95, "drop": true },
+    { "at": 124.37, "place": "voice", "power": 0.55 },
+    { "at": 152.19, "place": "sea", "power": 0.2 },
+    { "at": 189.12, "place": "gate", "power": 0.75 },
+    { "at": 218.5, "place": "unknown", "power": 0.85, "drop": true },
+    { "at": 242.7, "place": "light", "power": 1, "drop": true },
+    { "at": 266.44, "place": "sea", "power": 0.2 }
+  ],
+  "art": { "canary": 16, "feather": 8, "quaver": 1, "clef": 1, "drifter": 1, "petal": 1 },
+  "particles": {
+    "feather": { "look": "sprite", "art": "feather", "frames": [0, 15], "scatter": 16, "vx": [-90, 90], "vy": [-300, -110], "life": [1.4, 3.0], "size": [22, 58], "spin": [-1.8, 1.8], "drag": [1.1, 1.5], "fall": 46, "wobble": [190, 3], "opacity": 0.9 },
+    "quaver": { "look": "sprite", "art": "quaver", "scatter": 10, "vx": [-60, 60], "vy": [-420, -200], "life": [0.9, 1.7], "size": [18, 40], "grow": [0.7, 1.1], "spin": [-0.8, 0.8], "drag": [1, 0.9], "wobble": [160, 4], "opacity": 0.85 },
+    "gold": { "look": "spark", "scatter": 12, "vx": [-90, 90], "vy": [-420, -100], "life": [0.6, 1.5], "size": [2, 6], "grow": [1.4, 0.3], "drag": [1, 1.2], "wobble": [120, 5] },
+    "bits": { "look": "sliver", "angle": [-2.8, -0.34], "speed": [160, 760], "life": [0.4, 1.2], "size": [2.5, 7], "spin": [-9, 9], "gravity": 420 },
+    "ember": { "look": "spark", "scatter": 14, "vx": [-50, 50], "vy": [-420, -130], "life": [0.5, 1.4], "size": [2.5, 7], "grow": [1.5, 0.4], "drag": [0, 0.8], "wobble": [280, 8], "ramp": ["#ffd890", "#ff2a10"] },
+    "petal": { "look": "sprite", "art": "petal", "scatter": 16, "vx": [-140, 140], "vy": [-420, -120], "life": [0.8, 1.8], "size": [14, 40], "spin": [-4, 4], "drag": [1.1, 1.3], "fall": 60, "wobble": [160, 4], "opacity": 0.9 }
+  }
+}

@@ -10,6 +10,7 @@ Windows 11, 64-bit. The file is not code-signed yet, so Windows SmartScreen may 
 
 - **Songs bring their own effects.** An `.ob` file can now carry a whole world for its song: backdrops, artwork, colours, section times and animation. Add the file and the effects are there, with no new version of Offbeat needed for each song. `docs/worlds.md` explains how to make one.
 - **Drowning Love and Frostbound now carry their worlds in their `.ob` files** instead of inside the game. If you already have them, add the new `.ob` files once.
+- **Five more songs have worlds**, each in its own `.ob` file and drawn after that song's music video or anime opening. Asphyxia: a grand piano in the dark, a flood of petals in a pink frame, Tokyo in single colours, kagune. Yumetourou / Dream Lantern: falling stars over a sea of cloud, the comet, Tokyo by day, the red cord, the crater. Climber's High!: a band in teal haze, blue sky over the town, the school roof, a packed live house, burnt film. Reset: one runner through rain, summer, autumn, snow and a new morning. Canaria's Song (which has no music video, so it follows the scene where she sings it): a white tower over the sea, golden light, the Unknown.
 - Worlds from other people can only draw. They cannot reach your files or the network, and one that does not work is switched off while the song plays on. **Save as .ob** includes a song's world. Older `.ob` files work as before.
 
 ## New in 0.6.0

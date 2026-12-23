@@ -1,0 +1,32 @@
+{
+  "format": "offbeat-world",
+  "version": 1,
+  "length": 125.45,
+  "own_hits": true,
+  "places": {
+    "falling": { "scene": 10, "colors": ["#ffb27a", "#5f8fe0", "#0b1a50", "#fff4dc"], "name": "落下", "stamp": "夢灯籠" },
+    "comet": { "scene": 11, "colors": ["#ff6ab8", "#3fd0ff", "#070a2c", "#f2fbff"], "name": "彗星", "stamp": "彗星" },
+    "day": { "scene": 12, "colors": ["#ffc48a", "#4aa0f0", "#10306e", "#ffffff"], "name": "東京", "stamp": "東京" },
+    "musubi": { "scene": 13, "colors": ["#e8202c", "#9a90c8", "#2a2450", "#f2ecff"], "name": "結び", "stamp": "結び" },
+    "starfall": { "scene": 14, "colors": ["#ff5aa0", "#40c8ff", "#060820", "#ffffff"], "name": "流星", "stamp": "君の名は" },
+    "crater": { "scene": 15, "colors": ["#e8b070", "#4a9ae8", "#12386a", "#ffffff"], "name": "御神体", "stamp": "御神体" }
+  },
+  "sections": [
+    { "at": 0, "place": "falling", "power": 0.25 },
+    { "at": 14, "place": "musubi", "power": 0.35 },
+    { "at": 27.27, "place": "day", "power": 0.5 },
+    { "at": 51.82, "place": "comet", "power": 0.75, "drop": true },
+    { "at": 62.73, "place": "crater", "power": 0.55 },
+    { "at": 73.64, "place": "musubi", "power": 0.75 },
+    { "at": 84.55, "place": "comet", "power": 0.85 },
+    { "at": 87.27, "place": "starfall", "power": 1, "drop": true },
+    { "at": 111.82, "place": "falling", "power": 0.4 }
+  ],
+  "art": { "blossom": 1, "knot": 1 },
+  "particles": {
+    "rise": { "look": "spark", "scatter": 8, "vx": [-16, 16], "vy": [-760, -340], "life": [0.5, 1.2], "size": [3, 8], "grow": [1.4, 0.3], "drag": [0, 1.1] },
+    "dust": { "look": "spark", "scatter": 26, "vx": [-60, 60], "vy": [-170, -30], "life": [0.7, 1.8], "size": [1.5, 4], "drag": [1, 1], "wobble": [60, 4], "wind": 60 },
+    "burst": { "look": "spark", "angle": [-3.0, -0.14], "speed": [180, 900], "life": [0.5, 1.4], "size": [3, 9], "grow": [1.5, 0.3], "drag": [1.2, 0.8], "gravity": 260 },
+    "blossom": { "look": "sprite", "art": "blossom", "scatter": 20, "vx": [-160, 220], "vy": [-420, -120], "life": [1.0, 2.4], "size": [14, 36], "spin": [-3, 3], "drag": [1, 1.2], "wind": 240, "fall": 60, "wobble": [180, 4], "opacity": 0.9 }
+  }
+}
